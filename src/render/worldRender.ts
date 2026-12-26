@@ -21,6 +21,7 @@ export class WorldRenderer {
   private skydomeMat: THREE.ShaderMaterial;
   private stormOceanMat: THREE.ShaderMaterial;
   private stormOceanMesh: THREE.Mesh;
+  private oceanFoamSkirtMat!: THREE.ShaderMaterial;
   private windRibbonMat: THREE.ShaderMaterial;
   private windUniforms = { uTime: { value: 0 }, uWind: { value: 0.35 } };
   private stormRain: THREE.Points;
@@ -142,7 +143,7 @@ export class WorldRenderer {
 
     // GW-A02: soft alpha-faded sea-mist skirts along the outer salt-basin slab edges (no sharp straight cuts)
     const mistEdgeMat = new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: new THREE.Color(0x8fa6a8) } },
+      uniforms: { uColor: { value: new THREE.Color(0xd8d4bc) } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: [
         'uniform vec3 uColor;',
@@ -151,6 +152,10 @@ export class WorldRenderer {
         '  float across = smoothstep(0.0, 0.42, vUv.y) * (1.0 - smoothstep(0.58, 1.0, vUv.y));',
         '  float along = smoothstep(0.0, 0.10, vUv.x) * (1.0 - smoothstep(0.90, 1.0, vUv.x));',
         '  gl_FragColor = vec4(uColor, across * along * 0.92);',
+        '  // GW-A18: apply the renderer output transform so the direct mobile path (no composer/OutputPass)',
+        '  // encodes linear -> sRGB exactly like built-in materials; on desktop the composer target is linear (no-op).',
+        '  #include <tonemapping_fragment>',
+        '  #include <colorspace_fragment>',
         '}',
       ].join('\n'),
       transparent: true,
@@ -368,10 +373,45 @@ export class WorldRenderer {
     const backParapet = new THREE.Mesh(createWorldUvBox(42, 1.6, 1.8, 4.0), copperMat);
     backParapet.position.set(0, 2.4, -186.2);
     this.zoneGroups[3].add(backParapet);
-    const mistSkirt = new THREE.Mesh(
-      new THREE.PlaneGeometry(56, 8.5),
-      new THREE.MeshBasicMaterial({ color: 0x9fc2cc, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide }),
-    );
+    // GW-A15: soft-edged foam skirt — alpha feathers to 0 at the top/left/right so the quad never shows a
+    // horizontal seam or trapezoid side edges; animated cresting foam gathers at the parapet base (vUv.y = 0).
+    this.oceanFoamSkirtMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(0x9fc2cc) } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: [
+        'uniform float uTime;',
+        'uniform vec3 uColor;',
+        'varying vec2 vUv;',
+        'float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+        'float noise(vec2 p) {',
+        '  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);',
+        '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);',
+        '}',
+        'void main() {',
+        '  // PlaneGeometry: vUv.y = 0 at the bottom (parapet base), 1 at the top; vUv.x runs left -> right.',
+        '  float wob = (noise(vec2(vUv.x * 9.0 + uTime * 0.12, uTime * 0.05)) - 0.5) * 0.10;',
+        '  float topFade = 1.0 - smoothstep(0.10, 0.92, vUv.y + wob);',
+        '  float sideFade = smoothstep(0.0, 0.30, vUv.x) * (1.0 - smoothstep(0.70, 1.0, vUv.x));',
+        '  float baseFade = smoothstep(0.0, 0.05, vUv.y);',
+        '  // Cresting-foam noise concentrated near the parapet base',
+        '  float n1 = noise(vec2(vUv.x * 26.0 + uTime * 0.35, vUv.y * 7.0 - uTime * 0.55));',
+        '  float n2 = noise(vec2(vUv.x * 58.0 - uTime * 0.6, vUv.y * 14.0 + uTime * 0.3));',
+        '  float crest = smoothstep(0.42, 0.80, n1 * 0.62 + n2 * 0.38);',
+        '  float nearBase = 1.0 - smoothstep(0.0, 0.38, vUv.y);',
+        '  float foam = crest * nearBase;',
+        '  float alpha = topFade * sideFade * baseFade * (0.30 + foam * 0.22);',
+        '  vec3 col = mix(uColor, vec3(0.80, 0.90, 0.92), foam * 0.6);',
+        '  gl_FragColor = vec4(col, alpha);',
+        '  #include <tonemapping_fragment>',
+        '  #include <colorspace_fragment>',
+        '}',
+      ].join('\n'),
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const mistSkirt = new THREE.Mesh(new THREE.PlaneGeometry(56, 8.5), this.oceanFoamSkirtMat);
     mistSkirt.position.set(0, 4.6, -188.5);
     this.zoneGroups[3].add(mistSkirt);
 
@@ -464,6 +504,7 @@ export class WorldRenderer {
     this.windRibbonMat.uniforms.uTime.value = time;
 
     this.stormOceanMat.uniforms.uTime.value = time;
+    this.oceanFoamSkirtMat.uniforms.uTime.value = time;
     this.stormOceanMat.uniforms.uPhase.value = state.boss.active ? state.boss.phase : 1;
     this.stormOceanMat.uniforms.uRelease.value = state.flags.seaReturned ? Math.min(1, state.endingTimer * 0.35) : 0;
 
