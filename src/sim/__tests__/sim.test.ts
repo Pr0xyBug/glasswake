@@ -1,3 +1,4 @@
+import { DEATH_FADE_MAX_ALPHA, shouldSuppressContextualPrompt, stepDeathFadeAlpha } from '../../ui/hud';
 import * as THREE from 'three';
 import { KineticCamera } from '../../render/camera';
 import { describe, expect, it } from 'vitest';
@@ -420,4 +421,25 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
       }
       expect(cam.position.y).toBeGreaterThanOrEqual(3.8);
     }
+  });
+
+  it('GW-G18 polish: death-respawn veil fades smoothly and suppresses contextual prompts while dead', () => {
+    let alpha = 0;
+    for (let i = 0; i < 24; i++) alpha = stepDeathFadeAlpha(alpha, true, 1 / 60);
+    expect(alpha).toBeCloseTo(DEATH_FADE_MAX_ALPHA, 2);
+
+    // Holds at max while still dead
+    alpha = stepDeathFadeAlpha(alpha, true, 0.3);
+    expect(alpha).toBe(DEATH_FADE_MAX_ALPHA);
+
+    // Smoothly fades back out to 0 over ~0.35 s after respawn
+    alpha = stepDeathFadeAlpha(alpha, false, 0.175);
+    expect(alpha).toBeGreaterThan(0.35);
+    expect(alpha).toBeLessThan(0.60);
+    for (let i = 0; i < 20; i++) alpha = stepDeathFadeAlpha(alpha, false, 1 / 60);
+    expect(alpha).toBe(0);
+
+    // Contextual prompts suppressed whenever player.dead is true
+    expect(shouldSuppressContextualPrompt({ activeDialogue: null, player: { dead: true } }, 'none')).toBe(true);
+    expect(shouldSuppressContextualPrompt({ activeDialogue: null, player: { dead: false } }, 'none')).toBe(false);
   });

@@ -15,6 +15,27 @@ export interface HudCallbacks {
   onUiSound?: (kind: 'ui_click' | 'ui_hover' | 'ui_confirm' | 'ui_back') => void;
 }
 
+export const DEATH_FADE_MAX_ALPHA = 0.94;
+const DEATH_FADE_IN_RATE = DEATH_FADE_MAX_ALPHA / 0.4;
+const DEATH_FADE_OUT_RATE = DEATH_FADE_MAX_ALPHA / 0.35;
+
+/** GW-G18: Smoothly ramps the death-respawn veil 0 -> 0.94 (~0.40 s) while dead and 0.94 -> 0 (~0.35 s) on respawn. */
+export function stepDeathFadeAlpha(current: number, dead: boolean, dt: number): number {
+  const step = Math.max(0, dt);
+  if (dead) {
+    return Math.min(DEATH_FADE_MAX_ALPHA, current + DEATH_FADE_IN_RATE * step);
+  }
+  return Math.max(0, current - DEATH_FADE_OUT_RATE * step);
+}
+
+/** GW-G18: Hide contextual action prompts while dead, in dialogue, or in a modal. */
+export function shouldSuppressContextualPrompt(
+  state: { activeDialogue: SimState['activeDialogue']; player: { dead: boolean } },
+  activeModal: string,
+): boolean {
+  return Boolean(state.player.dead || state.activeDialogue || activeModal !== 'none');
+}
+
 export class HudController {
   private root: HTMLElement;
   private isTitle = true;
@@ -50,6 +71,8 @@ export class HudController {
   private dialogueEl!: HTMLElement;
   private modalHost!: HTMLElement;
   private touchControlsEl!: HTMLElement;
+  private deathFadeEl!: HTMLElement;
+  private deathFadeAlpha = 0;
   private lastState: SimState | null = null;
 
   constructor(
@@ -184,6 +207,12 @@ export class HudController {
 
     // 9. Mobile Landscape Touch Controls (Painted Ability Medallions!)
     this.touchControlsEl = document.createElement('div');
+    this.deathFadeEl = document.createElement('div');
+    this.deathFadeEl.setAttribute('aria-hidden', 'true');
+    this.deathFadeEl.style.cssText =
+      'position:fixed;inset:0;pointer-events:none;z-index:40;display:none;opacity:0;' +
+      'background:radial-gradient(circle at 50% 45%, rgba(16,28,36,0.92), rgba(8,14,20,1));';
+    this.root.appendChild(this.deathFadeEl);
     this.touchControlsEl.className = 'touch-controls';
     this.touchControlsEl.innerHTML =
       '<div class="touch-stick-zone" id="gw-stick"><div class="touch-stick-knob" id="gw-knob"></div></div>' +
@@ -277,6 +306,13 @@ export class HudController {
 
   public setTitleMode(isTitle: boolean, hasSave: boolean): void {
     this.isTitle = isTitle;
+    if (isTitle) {
+      this.deathFadeAlpha = 0;
+      if (this.deathFadeEl) {
+        this.deathFadeEl.style.opacity = '0';
+        this.deathFadeEl.style.display = 'none';
+      }
+    }
     this.hasSave = hasSave;
     this.activeModal = 'none';
     this.confirmingReturn = false;
@@ -611,9 +647,20 @@ export class HudController {
       this.dialogueEl.style.display = 'none';
     }
 
+    // GW-G18: Smooth death-respawn veil fade (0 -> 0.94 over ~0.4 s while dead, 0.94 -> 0 over ~0.35 s on respawn)
+    this.deathFadeAlpha = stepDeathFadeAlpha(this.deathFadeAlpha, p.dead, dt);
+    if (this.deathFadeAlpha > 0.004) {
+      this.deathFadeEl.style.display = 'block';
+      this.deathFadeEl.style.opacity = this.deathFadeAlpha.toFixed(3);
+    } else {
+      this.deathFadeEl.style.display = 'none';
+      this.deathFadeEl.style.opacity = '0';
+    }
+
     const isTouch = showTouch || this.input.mode === 'touch';
-    if (state.activeDialogue || this.activeModal !== 'none') {
+    if (shouldSuppressContextualPrompt(state, this.activeModal)) {
       this.glyphEl.style.display = 'none';
+      this.glyphEl.innerHTML = '';
     } else if (nearestNpc) {
       this.glyphEl.style.display = 'flex';
       this.glyphEl.innerHTML = '<span class="glyph-key">' + (isTouch ? 'TAP' : 'E') + '</span><span>' + nearestNpc.name + '</span>';
