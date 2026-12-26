@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "milestone": "M1-vertical-slice",
+  "notes": "Hot-swap manifest for HomeAI Artist (/workspace/projects/glasswake-art/) and HomeAI Audio (/workspace/projects/glasswake-audio/). Null urls automatically use stylized procedural 3D rigs and Web Audio synthesis.",
+  "models": {
+    "mara": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "Idle",
+        "Run",
+        "Jump",
+        "Fall",
+        "Surge",
+        "Attack1",
+        "Attack2",
+        "Attack3",
+        "SnapVault",
+        "Deflect",
+        "Mend",
+        "Hurt",
+        "Reform"
+      ]
+    },
+    "barnacle_hulk": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "Idle",
+        "Walk",
+        "GoldSweep",
+        "RedSlam",
+        "Stagger",
+        "Death"
+      ]
+    },
+    "kite_drone": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "Hover",
+        "GoldDive",
+        "Stagger",
+        "Death"
+      ]
+    },
+    "prism_sentinel": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "Idle",
+        "GoldBolt",
+        "RedBeam",
+        "Stagger",
+        "Death"
+      ]
+    },
+    "vesper_ix": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "Dormant",
+        "Wake",
+        "Sweep",
+        "GoldFlail",
+        "RedShockwave",
+        "PhaseBreak",
+        "Defeat"
+      ]
+    },
+    "bell_ringer": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "Idle",
+        "Ring",
+        "OfferWrench"
+      ]
+    },
+    "tamsin": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "SitIdle",
+        "Talk"
+      ]
+    },
+    "buoy_bell": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "lantern": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "amphora": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "beacon": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "sluice_pin": {
+      "url": null,
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    }
+  },
+  "ui": {
+    "title_crest": null,
+    "glass_pip": null,
+    "resonance_arc": null
+  },
+  "audio": {
+    "music": {
+      "zone1_motif": null,
+      "zone2_bed": null,
+      "boss_stem_1": null,
+      "boss_stem_2": null,
+      "boss_stem_3": null
+    },
+    "ambience": {
+      "coastal_wind": null,
+      "creaking_timber": null,
+      "aqueduct_hum": null,
+      "storm_ocean": null
+    },
+    "sfx": {
+      "blade_1": null,
+      "blade_2": null,
+      "blade_3": null,
+      "surge": null,
+      "snap_vault": null,
+      "deflect_bell": null,
+      "hit_thud": null,
+      "kill_shatter": null,
+      "bell_clang": null,
+      "amphora_break": null,
+      "beacon_light": null,
+      "mend_chime": null,
+      "hurt": null,
+      "boss_phase": null,
+      "boss_defeat": null
+    }
+  }
+}

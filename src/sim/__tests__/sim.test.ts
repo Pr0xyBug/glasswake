@@ -1,0 +1,193 @@
+import { describe, expect, it } from 'vitest';
+import { EMPTY_INPUT, FIXED_DT, GameSim, TUNING } from '../engine';
+import { applyBossDamage, damagePlayer } from '../player';
+import { getTamsinDialogue } from '../story';
+import { getBellWorldPos } from '../world';
+
+describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
+  it('reaches top run speed (11.0 m/s) and 180-deg reversal in <= 2 frames (60 Hz)', () => {
+    const sim = new GameSim();
+    // 2 frames at 60 Hz = 4 ticks at 120 Hz
+    for (let i = 0; i < 4; i++) {
+      sim.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
+    }
+    expect(Math.abs(sim.state.player.vz + TUNING.RUN_SPEED)).toBeLessThan(0.05);
+
+    // 180-degree reversal in <= 4 ticks (2 frames at 60 Hz)
+    for (let i = 0; i < 4; i++) {
+      sim.stepFixed({ ...EMPTY_INPUT, moveZ: -1 });
+    }
+    expect(Math.abs(sim.state.player.vz - TUNING.RUN_SPEED)).toBeLessThan(0.05);
+  });
+
+  it('honors 5-frame (83 ms) coyote time and jump buffer', () => {
+    const sim = new GameSim();
+    // Walk off edge by simulating airborne with fresh coyote
+    sim.state.player.grounded = false;
+    sim.state.player.coyoteTimer = TUNING.COYOTE_TIME;
+    // Wait 4 frames at 60 Hz (8 ticks at 120 Hz) -> still inside 5-frame coyote!
+    for (let i = 0; i < 8; i++) sim.stepFixed(EMPTY_INPUT);
+    sim.stepFixed({ ...EMPTY_INPUT, jumpPressed: true, jumpHeld: true });
+    expect(sim.state.player.vy).toBeGreaterThan(10.0);
+
+    // Jump buffer: press jump 4 frames (8 ticks) before landing
+    const sim2 = new GameSim();
+    sim2.state.player.y = 0.25;
+    sim2.state.player.vy = -4.0;
+    sim2.state.player.grounded = false;
+    sim2.state.player.coyoteTimer = 0;
+    sim2.state.player.airJumpAvailable = false;
+    sim2.stepFixed({ ...EMPTY_INPUT, jumpPressed: true, jumpHeld: true });
+    for (let i = 0; i < 12; i++) sim2.stepFixed({ ...EMPTY_INPUT, jumpHeld: true });
+    expect(sim2.state.player.vy).toBeGreaterThan(8.0);
+  });
+
+  it('executes Surge at 37.0 m/s (3.36x run speed) and refunds immediately on landing', () => {
+    const sim = new GameSim();
+    sim.state.player.y = 3.0;
+    sim.state.player.grounded = false;
+    sim.stepFixed({ ...EMPTY_INPUT, moveZ: 1, surgePressed: true });
+    const speed = Math.hypot(sim.state.player.vx, sim.state.player.vz);
+    expect(speed).toBeCloseTo(37.0, 1);
+    expect(speed / TUNING.RUN_SPEED).toBeGreaterThanOrEqual(3.35);
+    expect(sim.state.player.surgeAvailable).toBe(false);
+
+    // Land back on pier -> instant Surge refund
+    sim.state.player.surgeTimer = 0;
+    sim.state.player.y = 0.05;
+    sim.state.player.vy = -5.0;
+    sim.stepFixed(EMPTY_INPUT);
+    sim.stepFixed(EMPTY_INPUT);
+    expect(sim.state.player.grounded).toBe(true);
+    expect(sim.state.player.surgeAvailable).toBe(true);
+  });
+
+  it('chains Snap-Vault off hanging buoy-bell, launches 14.5 m/s, increments chain, and refunds Surge + Air-Jump', () => {
+    const sim = new GameSim();
+    const bell = sim.state.bells[0];
+    const pos = getBellWorldPos(bell);
+    sim.state.player.x = pos.x;
+    sim.state.player.y = pos.y - 1.2;
+    sim.state.player.z = pos.z + 1.5;
+    sim.state.player.grounded = false;
+    sim.state.player.surgeAvailable = false;
+    sim.state.player.airJumpAvailable = false;
+
+    sim.stepFixed({ ...EMPTY_INPUT, attackPressed: true });
+    expect(sim.state.player.vy).toBeGreaterThan(13.5);
+    expect(sim.state.player.airChainCount).toBe(1);
+    expect(sim.state.player.surgeAvailable).toBe(true);
+    expect(sim.state.player.airJumpAvailable).toBe(true);
+    expect(Math.abs(bell.angVel)).toBeGreaterThan(1.0);
+  });
+
+  it('handles 9-frame (150 ms) Perfect Deflect vs Gold (stagger + 2x punish + Surge refund) and rejects Red', () => {
+    const sim = new GameSim();
+    sim.state.player.surgeAvailable = false;
+    const startRes = sim.state.player.resonance;
+
+    // Press deflect -> active for 9 frames (150 ms = 18 ticks at 120 Hz)
+    sim.stepFixed({ ...EMPTY_INPUT, deflectPressed: true });
+    expect(sim.state.player.deflectTimer).toBeCloseTo(TUNING.DEFLECT_WINDOW, 3);
+
+    let staggered = false;
+    const events = sim.consumeEvents();
+    const resGold = damagePlayer(sim.state, events, 1, 'gold', 0, 1, -2, () => {
+      staggered = true;
+    });
+    expect(resGold).toBe('deflected');
+    expect(staggered).toBe(true);
+    expect(sim.state.player.surgeAvailable).toBe(true);
+    expect(sim.state.player.resonance).toBe(startRes + 2);
+    expect(sim.state.hitStopTimer).toBeCloseTo(TUNING.HIT_STOP.deflect, 3);
+
+    // Red attack is unblockable even during active deflect window
+    const sim2 = new GameSim();
+    sim2.stepFixed({ ...EMPTY_INPUT, deflectPressed: true });
+    const events2 = sim2.consumeEvents();
+    const resRed = damagePlayer(sim2.state, events2, 1, 'red', 0, 1, -2);
+    expect(resRed).toBe('hit');
+    expect(sim2.state.player.hp).toBe(TUNING.MAX_HP - 1);
+  });
+
+  it('completes Mend after 0.95 s hold (3 Resonance -> +1 HP) and cancels on hurt', () => {
+    const sim = new GameSim();
+    sim.state.player.hp = 3;
+    sim.state.player.resonance = 6;
+    const ticks = Math.ceil(TUNING.MEND_HOLD / FIXED_DT) + 2;
+    for (let i = 0; i < ticks; i++) {
+      sim.stepFixed({ ...EMPTY_INPUT, mendHeld: true });
+    }
+    expect(sim.state.player.hp).toBe(4);
+    expect(sim.state.player.resonance).toBe(3);
+
+    // Hurt cancels Mend
+    for (let i = 0; i < 40; i++) {
+      sim.stepFixed({ ...EMPTY_INPUT, mendHeld: true });
+    }
+    expect(sim.state.player.mending).toBe(true);
+    damagePlayer(sim.state, [], 1, 'red', 0, 1, -2);
+    expect(sim.state.player.mending).toBe(false);
+    expect(sim.state.player.mendTimer).toBe(0);
+  });
+
+  it('transitions Vesper-IX across all 3 phases (65% / 30% / 0%) and triggers Sea Returns ending', () => {
+    const sim = new GameSim();
+    sim.teleportToZone(3);
+    sim.stepFixed(EMPTY_INPUT);
+    expect(sim.state.boss.active).toBe(true);
+    expect(sim.state.boss.phase).toBe(1);
+
+    const events = sim.consumeEvents();
+    // Drop below 65% -> Phase 2
+    applyBossDamage(sim.state, TUNING.BOSS_MAX_HP * 0.40, 0, 4, -168, events);
+    expect(sim.state.boss.phase).toBe(2);
+    expect(sim.state.boss.sluicePinsBroken).toBe(1);
+    expect(sim.state.hitStopTimer).toBeCloseTo(TUNING.HIT_STOP.boss_phase, 3);
+
+    // Drop below 30% -> Phase 3
+    sim.state.hitStopTimer = 0;
+    applyBossDamage(sim.state, TUNING.BOSS_MAX_HP * 0.35, 0, 4, -168, events);
+    expect(sim.state.boss.phase).toBe(3);
+    expect(sim.state.boss.sluicePinsBroken).toBe(2);
+
+    // Final blow -> Defeated + 3 sluice pins shattered + Sea Returns
+    sim.state.hitStopTimer = 0;
+    applyBossDamage(sim.state, TUNING.BOSS_MAX_HP, 0, 4, -168, events);
+    expect(sim.state.boss.defeated).toBe(true);
+    expect(sim.state.boss.sluicePinsBroken).toBe(3);
+    expect(sim.state.flags.seaReturned).toBe(true);
+    expect(sim.state.hitStopTimer).toBeCloseTo(TUNING.HIT_STOP.boss_defeat, 3);
+  });
+
+  it('reforms Mara at the nearest lit Beacon in <= 1.2 s after death', () => {
+    const sim = new GameSim();
+    sim.state.beacons[1].lit = true;
+    sim.state.player.lastBeaconId = sim.state.beacons[1].id;
+    damagePlayer(sim.state, [], 10, 'red', 0, 1, -2);
+    expect(sim.state.player.dead).toBe(true);
+
+    // Simulate 1.2 s (144 ticks at 120 Hz + hitstop)
+    for (let i = 0; i < 165; i++) {
+      sim.stepFixed(EMPTY_INPUT);
+    }
+    expect(sim.state.player.dead).toBe(false);
+    expect(sim.state.player.hp).toBe(TUNING.MAX_HP);
+    expect(Math.abs(sim.state.player.z - (sim.state.beacons[1].z + 1.2))).toBeLessThan(0.2);
+  });
+
+  it('serves flag-driven Tamsin dialogue and keeps all lore items <= 40 words', () => {
+    const sim = new GameSim();
+    const initial = getTamsinDialogue(sim.state.flags);
+    expect(initial[0]).toContain('forwarding address');
+
+    sim.state.flags.zone2SentinelDefeated = true;
+    const afterSentinel = getTamsinDialogue(sim.state.flags);
+    expect(afterSentinel[0]).toContain('worse manners than the gulls');
+
+    for (const item of sim.state.loreItems) {
+      const words = item.description.trim().split(/\s+/).length;
+      expect(words).toBeLessThanOrEqual(40);
+    }
+  });
+});

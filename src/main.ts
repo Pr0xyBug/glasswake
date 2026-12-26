@@ -1,0 +1,179 @@
+import './ui/styles.css';
+import { EMPTY_INPUT, GameSim, type SaveSnapshot, ZONE_TITLES } from './sim/engine';
+import type { ZoneId } from './sim/types';
+import { GameRenderer } from './render/renderer';
+import { AudioManager } from './audio/audio';
+import { InputManager } from './ui/input';
+import { HudController } from './ui/hud';
+
+const SAVE_KEY = 'glasswake_save_v1';
+
+function loadSave(): SaveSnapshot | undefined {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    return raw ? (JSON.parse(raw) as SaveSnapshot) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeSave(snap: SaveSnapshot): void {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(snap));
+  } catch {
+    // ignore
+  }
+}
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const hudRoot = document.getElementById('hud-root') as HTMLElement;
+
+let sim = new GameSim(loadSave());
+let isTitleMode = true;
+
+const renderer = new GameRenderer(canvas, sim.state);
+const audio = new AudioManager();
+const input = new InputManager(canvas);
+
+const hud = new HudController(hudRoot, input, {
+  onStartNewRun: () => {
+    audio.unlock();
+    sim = new GameSim();
+    isTitleMode = false;
+    hud.setTitleMode(false, true);
+    hud.showZoneCard(ZONE_TITLES[1].title, ZONE_TITLES[1].subtitle);
+    writeSave(sim.toSaveSnapshot());
+  },
+  onContinueRun: () => {
+    audio.unlock();
+    sim = new GameSim(loadSave());
+    isTitleMode = false;
+    hud.setTitleMode(false, true);
+    const meta = ZONE_TITLES[sim.state.zone];
+    hud.showZoneCard(meta.title, meta.subtitle);
+  },
+  onReturnToTitle: () => {
+    writeSave(sim.toSaveSnapshot());
+    isTitleMode = true;
+    hud.setTitleMode(true, Boolean(loadSave()));
+  },
+  onVolumesChange: (m, mu, s) => audio.setVolumes(m, mu, s),
+  onSensitivityChange: (sens) => {
+    input.cameraSensitivity = sens;
+  },
+  onReducedMotionChange: (r) => renderer.kineticCam.setReducedMotion(r),
+  onQualityChange: (q) => renderer.setQuality(q),
+  onAdvanceDialogue: () => {
+    if (sim.state.activeDialogue) {
+      sim.state.activeDialogue.index += 1;
+      if (sim.state.activeDialogue.index >= sim.state.activeDialogue.lines.length) {
+        sim.state.activeDialogue = null;
+      }
+    }
+  },
+  onPauseChanged: (paused) => audio.setPaused(paused),
+});
+
+hud.setTitleMode(true, Boolean(loadSave()));
+
+input.onOrbitDelta = (dx, dy) => {
+  if (!isTitleMode && !hud.isPaused()) {
+    renderer.kineticCam.orbit(dx, dy);
+  }
+};
+input.onTogglePause = () => hud.togglePause();
+input.onToggleInventory = () => hud.toggleInventory(sim.state);
+input.onAnyInteract = () => audio.unlock();
+
+window.addEventListener('resize', () => renderer.resize());
+
+// Deterministic Playwright / QA verification hook
+interface GlasswakeTestHook {
+  getState: () => typeof sim.state;
+  getRenderStats: () => ReturnType<typeof renderer.getStats>;
+  startNewRun: () => void;
+  teleportToZone: (z: ZoneId) => void;
+  triggerVfxDemo: () => void;
+  openTamsinDialogue: () => void;
+  openOptions: () => void;
+}
+
+(window as unknown as { __glasswakeTest: GlasswakeTestHook }).__glasswakeTest = {
+  getState: () => sim.state,
+  getRenderStats: () => renderer.getStats(),
+  startNewRun: () => {
+    sim = new GameSim();
+    isTitleMode = false;
+    hud.setTitleMode(false, true);
+    hud.showZoneCard(ZONE_TITLES[1].title, ZONE_TITLES[1].subtitle);
+  },
+  teleportToZone: (z: ZoneId) => {
+    if (isTitleMode) {
+      isTitleMode = false;
+      hud.setTitleMode(false, true);
+    }
+    sim.teleportToZone(z);
+    for (let i = 0; i < 6; i++) sim.stepFixed(EMPTY_INPUT);
+    renderer.kineticCam.snapTo(sim.state);
+    const meta = ZONE_TITLES[z];
+    hud.showZoneCard(meta.title, meta.subtitle);
+  },
+  triggerVfxDemo: () => {
+    const p = sim.state.player;
+    renderer.vfx.spawnSparks(p.x, p.y + 1.4, p.z - 2.2, 'amber', 32, 9);
+    renderer.vfx.spawnSparks(p.x - 1.2, p.y + 1.6, p.z - 2.5, 'crimson', 20, 8);
+    renderer.vfx.spawnRing(p.x, p.y + 0.8, p.z - 2.2, 'gold', 4.6, 0.7);
+    renderer.vfx.spawnShards(p.x + 1.0, p.y + 1.2, p.z - 2.4, 18);
+  },
+  openTamsinDialogue: () => {
+    const tamsin = sim.state.npcs.find((n) => n.kind === 'tamsin');
+    if (tamsin) {
+      sim.state.player.x = tamsin.x + 1.4;
+      sim.state.player.y = tamsin.y;
+      sim.state.player.z = tamsin.z + 1.2;
+      sim.stepFixed({ ...EMPTY_INPUT, interactPressed: true });
+    }
+  },
+  openOptions: () => hud.openOptions(),
+};
+
+let lastTime = performance.now();
+
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  if (isTitleMode) {
+    // Advance ambient wind & pendulums in title vista without moving player
+    sim.state.time += dt;
+    sim.state.windGustPhase = (sim.state.time / 7.0) % 1.0;
+    sim.state.windGustStrength = 0.25 + Math.max(0, Math.sin(sim.state.windGustPhase * Math.PI * 2)) * 0.7;
+    renderer.render(sim.state, dt, true);
+    return;
+  }
+
+  if (!hud.isPaused()) {
+    const inp = input.poll(renderer.kineticCam.yaw, dt);
+    const events = sim.advance(dt, inp);
+    if (events.length > 0) {
+      renderer.handleEvents(events);
+      audio.handleEvents(events);
+      for (const ev of events) {
+        if (ev.type === 'zone_entered') {
+          hud.showZoneCard(ev.title, ev.subtitle);
+        } else if (ev.type === 'beacon_lit' || ev.type === 'item_collected' || ev.type === 'boss_defeated') {
+          writeSave(sim.toSaveSnapshot());
+        } else if (ev.type === 'hit_stop') {
+          input.rumble(Math.min(1, ev.shake), Math.round(ev.duration * 1000));
+        }
+      }
+    }
+    audio.updateAmbience(sim.state);
+  }
+
+  renderer.render(sim.state, dt, false);
+  hud.update(sim.state, dt, sim.getNearestInteractable());
+}
+
+requestAnimationFrame(frame);
