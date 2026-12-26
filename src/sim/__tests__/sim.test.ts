@@ -296,3 +296,51 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     expect(sim.state.player.dead).toBe(false);
     expect(sim.state.player.y).toBeGreaterThan(-3.0);
   });
+
+
+  it('GW-QA-R3-01: walking straight forward from Tamsin at x=-4 from z=-10 to z=-80 stays on the raised deck', () => {
+    const sim = new GameSim();
+    sim.state.player.x = -4.0;
+    sim.state.player.y = 0.0;
+    sim.state.player.z = -10.0;
+    for (const c of sim.state.curtains) c.shattered = true;
+    let minY = sim.state.player.y;
+    let reached = false;
+    for (let i = 0; i < 2400; i++) {
+      sim.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
+      const p = sim.state.player;
+      p.x = -4.0;
+      minY = Math.min(minY, p.y);
+      if (p.z <= -80) { reached = true; break; }
+    }
+    expect(reached).toBe(true);
+    expect(sim.state.player.dead).toBe(false);
+    expect(minY).toBeGreaterThanOrEqual(0);
+    expect(minY).toBeGreaterThan(-12.0);
+    expect(sim.state.player.y).toBeGreaterThanOrEqual(0);
+  });
+
+  it('GW-G16: Continue Run keeps curtain_z2_lock shattered (saved ids and older-save fallback)', () => {
+    const sim = new GameSim();
+    const lock = sim.state.curtains.find((c) => c.id === 'curtain_z2_lock')!;
+    lock.shattered = true;
+    const beacon = sim.state.beacons.find((b) => b.id === 'beacon_z2')!;
+    beacon.lit = true;
+    sim.state.player.lastBeaconId = 'beacon_z2';
+    const snap = JSON.parse(JSON.stringify(sim.toSaveSnapshot()));
+    expect(snap.shatteredCurtainIds).toContain('curtain_z2_lock');
+
+    const resumed = new GameSim(snap);
+    expect(resumed.state.player.lastBeaconId).toBe('beacon_z2');
+    expect(resumed.state.curtains.find((c) => c.id === 'curtain_z2_lock')!.shattered).toBe(true);
+
+    // Older save without shatteredCurtainIds: fallback shatters curtains behind the lit beacon
+    const legacy = { ...snap };
+    delete legacy.shatteredCurtainIds;
+    const resumedLegacy = new GameSim(legacy);
+    expect(resumedLegacy.state.curtains.find((c) => c.id === 'curtain_z2_lock')!.shattered).toBe(true);
+
+    // A fresh beacon_start save must NOT shatter curtains ahead of the player
+    const fresh = new GameSim({ beaconId: 'beacon_start', collectedItemIds: [], flags: snap.flags, hp: 5, resonance: 3 });
+    expect(fresh.state.curtains.every((c) => !c.shattered)).toBe(true);
+  });

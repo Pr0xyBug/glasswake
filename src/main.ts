@@ -183,7 +183,7 @@ function frame(now: number): void {
       for (const ev of events) {
         if (ev.type === 'zone_entered') {
           hud.showZoneCard(ev.title, ev.subtitle);
-        } else if (ev.type === 'beacon_lit' || ev.type === 'item_collected' || ev.type === 'boss_defeated') {
+        } else if (ev.type === 'beacon_lit' || ev.type === 'item_collected' || ev.type === 'boss_defeated' || ev.type === 'curtain_pierce') {
           writeSave(sim.toSaveSnapshot());
         } else if (ev.type === 'wrench_handoff') {
           hud.showToast('Obtained: Counterweight Wrench — Bell-Ringer\'s cracked lens broke Oren\'s lock.');

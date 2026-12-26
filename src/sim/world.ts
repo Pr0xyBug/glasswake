@@ -27,6 +27,8 @@ export function createWorldPlatforms(): Platform[] {
     { id: 'z1_salt_basin', zone: 1, minX: -24, maxX: 24, minY: -4.2, maxY: -2.4, minZ: -56, maxZ: 10, surface: 'salt', style: 'pier' },
     // Raised side dock (Tamsin's pier & Boiled-Dry Tin)
     { id: 'z1_west_dock', zone: 1, minX: -11, maxX: -3.5, minY: -1.5, maxY: 0.4, minZ: -46, maxZ: -23.5, surface: 'timber', style: 'pier' },
+    // GW-QA-R3-01: step from west dock (y 0.4) up toward beacon terrace (y 1.4); mantle limit is 0.55
+    { id: 'z1_west_terrace_step', zone: 1, minX: -7.5, maxX: -2.0, minY: -1.5, maxY: 0.9, minZ: -47.6, maxZ: -44.6, surface: 'timber', style: 'step' },
     // Mid slipway bridge (teaches Jump + Surge + Snap-Vault off hanging buoy-bell)
     { id: 'z1_mid_span', zone: 1, minX: -6.5, maxX: 6.5, minY: -1.8, maxY: 0.4, minZ: -42, maxZ: -28.5, surface: 'timber', style: 'pier' },
     // Beacon #1 terrace (reachable in <90 s, guarded by Bell-Ringer lighting it)
@@ -35,6 +37,8 @@ export function createWorldPlatforms(): Platform[] {
     // ================= ZONE 2: THE PRISM AQUEDUCT (z: -55 -> -135) =================
     // Lower copper sluice deck
     { id: 'z2_entry_deck', zone: 2, minX: -8, maxX: 8, minY: -1.0, maxY: 1.6, minZ: -74, maxZ: -55.2, surface: 'copper', style: 'aqueduct' },
+    // GW-QA-R3-01: continue the raised entry deck past the salt-basin lip so x=-4 stays up through z=-80
+    { id: 'z2_entry_forward_span', zone: 2, minX: -7.2, maxX: -0.8, minY: -1.0, maxY: 1.6, minZ: -82.0, maxZ: -72.8, surface: 'copper', style: 'aqueduct' },
     { id: 'z2_salt_basin', zone: 2, minX: -24, maxX: 24, minY: -4.2, maxY: -2.4, minZ: -76, maxZ: -55, surface: 'salt', style: 'pier' },
     // Salt-glass curtain bridge (dash through curtain with Surge!)
     { id: 'z2_curtain_bridge', zone: 2, minX: -5.5, maxX: 5.5, minY: 0.0, maxY: 2.4, minZ: -92, maxZ: -75.5, surface: 'glass', style: 'aqueduct' },

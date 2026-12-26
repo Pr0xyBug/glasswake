@@ -254,6 +254,10 @@ export class HudController {
     const isMobileNow = window.innerWidth <= 920;
     this.desktopAbilitiesEl.style.display = isTitle || isMobileNow ? 'none' : 'flex';
     if (isTitle) {
+      this.zoneCardTimer = 0;
+      this.zoneCardEl.classList.remove('visible');
+      this.zoneCardEl.style.display = 'none';
+      this.zoneCardEl.textContent = '';
       this.bossBarWrap.style.display = 'none';
       this.glyphEl.style.display = 'none';
       this.dialogueEl.style.display = 'none';
@@ -296,6 +300,7 @@ export class HudController {
 
   public showZoneCard(title: string, subtitle: string): void {
     this.zoneCardTimer = 3.2;
+    this.zoneCardEl.style.display = '';
     this.zoneCardEl.innerHTML = '<h2>' + title + '</h2><p>' + subtitle + '</p>';
     this.zoneCardEl.classList.add('visible');
   }

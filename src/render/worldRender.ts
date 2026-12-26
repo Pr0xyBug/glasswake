@@ -49,9 +49,9 @@ export class WorldRenderer {
     this.windRibbonMat = createWindRibbonMaterial();
 
     // GW-A01: Artist's Round 2 hand-painted tileable WebP floor textures!
-    const pierTex = assets.loadTextureSet('pier_timber', 4, 8);
+    const pierTex = assets.loadTextureSet('pier_timber', 1, 1);
     // Defer rotunda_flagstone (0.9 MB) until Zone 2/3 stream so initial Title boot stays <= 9.5 MB!
-    const saltTex = assets.loadTextureSet('salt_basin', 7, 7);
+    const saltTex = assets.loadTextureSet('salt_basin', 1, 1);
 
     const timberMat = createPainterlyMaterial({
       color: 0xd8d0c2,
@@ -124,7 +124,9 @@ export class WorldRenderer {
       const cx = (plat.minX + plat.maxX) * 0.5;
       const cy = (plat.minY + plat.maxY) * 0.5;
       const cz = (plat.minZ + plat.maxZ) * 0.5;
-      const mesh = new THREE.Mesh(createWorldUvBox(w, h, d, plat.surface === 'salt' ? 9.0 : 5.5), surfaceMat[plat.surface]);
+      // GW-A16: one hand-painted tile spans tileM metres (repeat is 1x1) — large crisp flagstones/planks/salt crust
+      const tileM = plat.surface === 'salt' ? 7.0 : plat.surface === 'timber' ? 5.0 : 5.0;
+      const mesh = new THREE.Mesh(createWorldUvBox(w, h, d, tileM), surfaceMat[plat.surface]);
       mesh.position.set(cx, cy, cz);
       mesh.receiveShadow = true;
       this.zoneGroups[plat.zone].add(mesh);
@@ -137,6 +139,38 @@ export class WorldRenderer {
         this.zoneGroups[plat.zone].add(curbL, curbR);
       }
     }
+
+    // GW-A02: soft alpha-faded sea-mist skirts along the outer salt-basin slab edges (no sharp straight cuts)
+    const mistEdgeMat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(0x8fa6a8) } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: [
+        'uniform vec3 uColor;',
+        'varying vec2 vUv;',
+        'void main() {',
+        '  float across = smoothstep(0.0, 0.42, vUv.y) * (1.0 - smoothstep(0.58, 1.0, vUv.y));',
+        '  float along = smoothstep(0.0, 0.10, vUv.x) * (1.0 - smoothstep(0.90, 1.0, vUv.x));',
+        '  gl_FragColor = vec4(uColor, across * along * 0.92);',
+        '}',
+      ].join('\n'),
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const addMistSkirt = (zone: 1 | 2, cx: number, cz: number, len: number, width: number, rotY: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(len, width), mistEdgeMat);
+      m.rotation.x = -Math.PI / 2;
+      m.rotation.z = rotY;
+      m.position.set(cx, -2.32, cz);
+      m.renderOrder = 2;
+      this.zoneGroups[zone].add(m);
+    };
+    // z1_salt_basin spans x -24..24, z -56..10 (top y -2.4)
+    addMistSkirt(1, -24, -23, 70, 16, Math.PI / 2);
+    addMistSkirt(1, 24, -23, 70, 16, Math.PI / 2);
+    addMistSkirt(1, 0, 10, 52, 16, 0);
+    addMistSkirt(1, 0, -56, 52, 16, 0);
 
     // 2. Zone 1 Modular Environment GLBs (strictly grounded, zero clipping! GW-M05)
     const addEnv = (zone: ZoneId, key: string, x: number, y: number, z: number, ry = 0, scale = 1, isWind = false) => {
@@ -295,7 +329,18 @@ export class WorldRenderer {
       if (m) {
         m.position.set(bx, b.y, b.z);
         flame = m.getObjectByName('beacon_flame') ?? null;
-        if (flame) flame.visible = b.lit;
+        if (flame) {
+          flame.visible = b.lit;
+          flame.traverse((fo) => {
+            const fm = (fo as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+            if (fm && (fm as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+              fm.emissive.setHex(0xff9a2e);
+              fm.emissiveIntensity = 0.95;
+              fm.color.setHex(0xffb347);
+              fm.toneMapped = true;
+            }
+          });
+        }
         this.zoneGroups[b.zone].add(m);
       }
       const light = new THREE.PointLight(0xffb84d, b.lit ? 5.5 : 0, 18, 1.7);
@@ -357,7 +402,7 @@ export class WorldRenderer {
   public attachZone2And3Props(): void {
     if (this.zone23Attached) return;
     this.zone23Attached = true;
-    const rotundaTex = this.assets.loadTextureSet('rotunda_flagstone', 5, 5);
+    const rotundaTex = this.assets.loadTextureSet('rotunda_flagstone', 1, 1);
     for (const m of [this.copperMat, this.glassFloorMat]) {
       if (rotundaTex.map) m.map = rotundaTex.map;
       if (rotundaTex.normalMap) m.normalMap = rotundaTex.normalMap;

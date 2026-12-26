@@ -168,6 +168,10 @@ export function stepPlayer(state: SimState, input: InputState, dt: number, event
         b.z = -168.0;
         events.push({ type: 'boss_reset' });
       }
+      // GW-G16 safety fallback: curtains behind the respawn beacon stay shattered.
+      for (const c of state.curtains) {
+        if (c.z > beacon.z) c.shattered = true;
+      }
       events.push({ type: 'player_respawn', x: p.x, y: p.y + 1.0, z: p.z });
     }
     return;

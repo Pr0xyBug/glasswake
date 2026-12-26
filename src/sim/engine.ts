@@ -36,6 +36,7 @@ export interface SaveSnapshot {
   flags: SimState['flags'];
   hp: number;
   resonance: number;
+  shatteredCurtainIds?: string[];
 }
 
 export class GameSim {
@@ -87,6 +88,19 @@ export class GameSim {
       if (sent) sent.alive = false;
     }
 
+    // GW-G16: restore shattered salt-glass curtains from the save, plus a safety fallback —
+    // any curtain behind (greater z than) the active lit beacon stays shattered, so the Zone 2
+    // lock curtain (z -120) can never rebuild between the camera and Mara at beacon_z2 (z -127.3).
+    const curtains = createSaltCurtains();
+    if (save) {
+      const savedIds = new Set(save.shatteredCurtainIds ?? []);
+      const activeBeacon = beacons.find((x) => x.id === save.beaconId);
+      for (const c of curtains) {
+        if (savedIds.has(c.id)) c.shattered = true;
+        if (activeBeacon && c.z > activeBeacon.z) c.shattered = true;
+      }
+    }
+
     const boss = createBoss();
     if (flags.bossDefeated) {
       boss.defeated = true;
@@ -105,7 +119,7 @@ export class GameSim {
       windGustStrength: 0.25,
       player,
       platforms,
-      curtains: createSaltCurtains(),
+      curtains,
       updrafts: createWindUpdrafts(),
       bells: createBuoyBells(),
       amphorae: createAmphorae(),
@@ -137,6 +151,7 @@ export class GameSim {
       flags: { ...this.state.flags },
       hp: this.state.player.hp,
       resonance: this.state.player.resonance,
+      shatteredCurtainIds: this.state.curtains.filter((c) => c.shattered).map((c) => c.id),
     };
   }
 
