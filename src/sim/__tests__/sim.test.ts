@@ -300,29 +300,30 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
   });
 
 
-  it('GW-QA-R3-01 + GW-QA-R4-01: walking straight forward from Tamsin at x=-4 from z=-10 through z=-95 stays on the raised decks', () => {
+  it('GW-QA-R3-01 + GW-QA-R4-01: walking straight forward from Tamsin at x=-4 through z=-102 stays grounded on raised decks', () => {
     const sim = new GameSim();
     sim.state.player.x = -4.0;
     sim.state.player.y = 0.0;
     sim.state.player.z = -10.0;
     for (const c of sim.state.curtains) c.shattered = true;
+    for (const e of sim.state.enemies) e.alive = false;
     let minY = sim.state.player.y;
     let reached = false;
     let passedZ80 = false;
-    for (let i = 0; i < 3600; i++) {
+    for (let i = 0; i < 4200; i++) {
       sim.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
       const p = sim.state.player;
       p.x = -4.0;
       minY = Math.min(minY, p.y);
       if (p.z <= -80 && p.y >= 1.5) passedZ80 = true;
-      if (p.z <= -95) { reached = true; break; }
+      if (p.z <= -102) { reached = true; break; }
     }
     expect(passedZ80).toBe(true);
     expect(reached).toBe(true);
     expect(sim.state.player.dead).toBe(false);
+    expect(sim.state.player.grounded).toBe(true);
     expect(minY).toBeGreaterThanOrEqual(0);
-    expect(minY).toBeGreaterThan(-12.0);
-    expect(sim.state.player.y).toBeGreaterThanOrEqual(0);
+    expect(sim.state.player.y).toBeGreaterThanOrEqual(3.5);
   });
 
   it('GW-G16: Continue Run keeps curtain_z2_lock shattered (saved ids and older-save fallback)', () => {
@@ -350,39 +351,48 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     expect(fresh.state.curtains.every((c) => !c.shattered)).toBe(true);
   });
 
-  it('GW-G17: walking straight forward on spawn centerline (x=0) never falls below y=-4 and ascends Zone 2 decks cleanly', () => {
-    // Part A: walking straight from spawn (x=0, z=0) onto salt basin triggers beacon respawn before y < -4.0
+  it('GW-G17: holding straight forward from spawn (0, 0) stays grounded through z=-102 and salt-basin camera stays clear of all platform AABBs', () => {
+    // Part A: continuous grounded raised path from spawn (0, 0) all the way into Zone 2 mid arena (z=-102)
     const simSpawn = new GameSim();
     for (const c of simSpawn.state.curtains) c.shattered = true;
-    let lowestY = simSpawn.state.player.y;
-    let respawns = 0;
-    for (let i = 0; i < 1800; i++) {
-      const wasDead = simSpawn.state.player.dead;
+    for (const e of simSpawn.state.enemies) e.alive = false;
+    let minY = simSpawn.state.player.y;
+    let reached = false;
+    for (let i = 0; i < 4800; i++) {
       simSpawn.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
       simSpawn.state.player.x = 0;
-      lowestY = Math.min(lowestY, simSpawn.state.player.y);
-      if (!wasDead && simSpawn.state.player.dead) respawns++;
+      minY = Math.min(minY, simSpawn.state.player.y);
+      if (simSpawn.state.player.z <= -102) { reached = true; break; }
     }
-    expect(lowestY).toBeGreaterThan(-4.2);
-    expect(respawns).toBeGreaterThanOrEqual(1);
+    expect(reached).toBe(true);
+    expect(simSpawn.state.player.dead).toBe(false);
+    expect(simSpawn.state.player.grounded).toBe(true);
+    expect(minY).toBeGreaterThanOrEqual(0);
+    expect(simSpawn.state.player.y).toBeGreaterThanOrEqual(3.5);
 
-    // Part B: walking straight forward at x=0 across Zone 2 raised deck (z=-60..-95) climbs cleanly onto z2_curtain_bridge
-    const simZ2 = new GameSim();
-    simZ2.state.player.x = 0;
-    simZ2.state.player.y = 1.6;
-    simZ2.state.player.z = -60;
-    for (const c of simZ2.state.curtains) c.shattered = true;
-    let minZ2Y = simZ2.state.player.y;
-    let reachedZ95 = false;
-    for (let i = 0; i < 1800; i++) {
-      simZ2.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
-      simZ2.state.player.x = 0;
-      minZ2Y = Math.min(minZ2Y, simZ2.state.player.y);
-      if (simZ2.state.player.z <= -95) { reachedZ95 = true; break; }
+    // Part B: deliberately standing/walking alive in the y=-2.4 salt basin under the aqueduct never clips camera inside any platform AABB
+    const simBasin = new GameSim();
+    const kcam = new KineticCamera();
+    const cam = new THREE.PerspectiveCamera(54, 16 / 9, 0.2, 260);
+    for (const z of [-55, -60, -65, -70, -75]) {
+      simBasin.state.player.x = 0;
+      simBasin.state.player.y = -2.4;
+      simBasin.state.player.z = z;
+      simBasin.state.player.dead = false;
+      for (let f = 0; f < 10; f++) {
+        kcam.updateGameplay(cam, simBasin.state, 1 / 60);
+        for (const plat of simBasin.state.platforms) {
+          const insideXZ =
+            cam.position.x >= plat.minX - 0.4 &&
+            cam.position.x <= plat.maxX + 0.4 &&
+            cam.position.z >= plat.minZ - 0.4 &&
+            cam.position.z <= plat.maxZ + 0.4;
+          if (insideXZ) {
+            expect(cam.position.y).toBeGreaterThanOrEqual(plat.maxY + 1.2);
+          }
+        }
+      }
     }
-    expect(reachedZ95).toBe(true);
-    expect(simZ2.state.player.dead).toBe(false);
-    expect(minZ2Y).toBeGreaterThanOrEqual(1.5);
   });
 
   it('GW-G18: follow camera stays clear above aqueduct/salt-basin meshes during kill-plane death & 1.05 s respawn delay', () => {

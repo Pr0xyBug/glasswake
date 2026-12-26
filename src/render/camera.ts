@@ -17,7 +17,7 @@ export function clampCameraClearOfPlatforms(
   playerDead: boolean,
   playerY: number,
 ): void {
-  const belowBasin = playerDead || playerY < -2.6;
+  const belowBasin = playerDead || playerY <= -1.5;
   let floorY = belowBasin ? 4.2 : -Infinity;
 
   for (const plat of platforms) {
@@ -116,7 +116,7 @@ export class KineticCamera {
     );
     clampCameraClearOfPlatforms(desiredPos, state.platforms, p.dead, p.y);
 
-    const lookY = p.dead || p.y < -2.6 ? Math.max(1.2, p.y + 3.2) : p.y + 1.55;
+    const lookY = p.dead || p.y <= -1.5 ? Math.max(1.2, p.y + 3.2) : p.y + 1.55;
     const desiredLook = new THREE.Vector3(
       p.x + lookAheadX + bossBiasX,
       lookY,

@@ -27,8 +27,10 @@ export function createWorldPlatforms(): Platform[] {
     { id: 'z1_salt_basin', zone: 1, minX: -24, maxX: 24, minY: -4.2, maxY: -2.4, minZ: -56, maxZ: 10, surface: 'salt', style: 'pier' },
     // Raised side dock (Tamsin's pier & Boiled-Dry Tin)
     { id: 'z1_west_dock', zone: 1, minX: -11, maxX: -3.5, minY: -1.5, maxY: 0.4, minZ: -46, maxZ: -23.5, surface: 'timber', style: 'pier' },
-    // GW-QA-R3-01: step from west dock (y 0.4) up toward beacon terrace (y 1.4); mantle limit is 0.55
-    { id: 'z1_west_terrace_step', zone: 1, minX: -7.5, maxX: -2.0, minY: -1.5, maxY: 0.9, minZ: -47.6, maxZ: -44.6, surface: 'timber', style: 'step' },
+    // GW-G17: continuous center causeway connecting z1_start_pier (y=0) to z1_mid_span (y=0.4) across x=0
+    { id: 'z1_mid_causeway', zone: 1, minX: -6.5, maxX: 6.5, minY: -1.8, maxY: 0.2, minZ: -29.2, maxZ: -23.4, surface: 'timber', style: 'step' },
+    // GW-QA-R3-01 + GW-G17: continuous step from west dock & mid span (y=0.4) up toward beacon terrace (y=1.4); mantle limit is 0.55
+    { id: 'z1_west_terrace_step', zone: 1, minX: -7.5, maxX: 6.5, minY: -1.5, maxY: 0.9, minZ: -47.6, maxZ: -41.4, surface: 'timber', style: 'step' },
     // Mid slipway bridge (teaches Jump + Surge + Snap-Vault off hanging buoy-bell)
     { id: 'z1_mid_span', zone: 1, minX: -6.5, maxX: 6.5, minY: -1.8, maxY: 0.4, minZ: -42, maxZ: -28.5, surface: 'timber', style: 'pier' },
     // Beacon #1 terrace (reachable in <90 s, guarded by Bell-Ringer lighting it)
@@ -45,6 +47,9 @@ export function createWorldPlatforms(): Platform[] {
     // GW-QA-R4-01: intermediate terrace (top y=2.0) bridging z2_entry_forward_span (y=1.6) up onto
     // z2_curtain_bridge (y=2.4) — each 0.4 m step is within the 0.55 m ledge-mantle limit.
     { id: 'z2_entry_step_terrace', zone: 2, minX: -7.2, maxX: 4.5, minY: -1.0, maxY: 2.0, minZ: -84.0, maxZ: -80.0, surface: 'copper', style: 'step' },
+    // GW-QA-R4-01: two 0.4 m step terraces bridging z2_curtain_bridge (y=2.4, z=-92) up onto z2_mid_arena (y=3.6, z=-94)
+    { id: 'z2_curtain_exit_step1', zone: 2, minX: -7.2, maxX: 4.5, minY: 0.4, maxY: 2.8, minZ: -93.4, maxZ: -91.5, surface: 'copper', style: 'step' },
+    { id: 'z2_curtain_exit_step2', zone: 2, minX: -7.2, maxX: 4.5, minY: 0.8, maxY: 3.2, minZ: -94.8, maxZ: -92.9, surface: 'copper', style: 'step' },
     // East elevated prism catwalk (Oren's Brass Tally)
     { id: 'z2_east_catwalk', zone: 2, minX: 4.0, maxX: 10.5, minY: 2.0, maxY: 4.2, minZ: -102, maxZ: -86, surface: 'copper', style: 'aqueduct' },
     // Mid aqueduct combat arena (Barnacle-Hulk + Kite-Drones)
