@@ -371,27 +371,39 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     expect(minY).toBeGreaterThanOrEqual(0);
     expect(simSpawn.state.player.y).toBeGreaterThanOrEqual(3.5);
 
-    // Part B: deliberately standing/walking alive in the y=-2.4 salt basin under the aqueduct never clips camera inside any platform AABB
+    // Part B (GW-QA-R6-01): standing/walking alive in the y=-2.4 salt basin under the Zone 2 aqueduct
+    // keeps the camera inside the clear under-soffit corridor (never inside any platform AABB and never
+    // lifted above the opaque bridge deck where Mara would be occluded).
     const simBasin = new GameSim();
     const kcam = new KineticCamera();
     const cam = new THREE.PerspectiveCamera(54, 16 / 9, 0.2, 260);
+    simBasin.state.player.x = 0;
+    simBasin.state.player.y = -2.4;
+    simBasin.state.player.z = -55;
+    simBasin.state.player.dead = false;
+    kcam.snapTo(simBasin.state);
     for (const z of [-55, -60, -65, -70, -75]) {
       simBasin.state.player.x = 0;
       simBasin.state.player.y = -2.4;
       simBasin.state.player.z = z;
       simBasin.state.player.dead = false;
-      for (let f = 0; f < 10; f++) {
+      for (let f = 0; f < 15; f++) {
         kcam.updateGameplay(cam, simBasin.state, 1 / 60);
         for (const plat of simBasin.state.platforms) {
           const insideXZ =
-            cam.position.x >= plat.minX - 0.4 &&
-            cam.position.x <= plat.maxX + 0.4 &&
-            cam.position.z >= plat.minZ - 0.4 &&
-            cam.position.z <= plat.maxZ + 0.4;
+            cam.position.x >= plat.minX - 0.3 &&
+            cam.position.x <= plat.maxX + 0.3 &&
+            cam.position.z >= plat.minZ - 0.3 &&
+            cam.position.z <= plat.maxZ + 0.3;
           if (insideXZ) {
-            expect(cam.position.y).toBeGreaterThanOrEqual(plat.maxY + 1.2);
+            // Camera must never sit inside the platform solid volume [minY, maxY]
+            const insideY = cam.position.y > plat.minY - 0.25 && cam.position.y < plat.maxY + 0.25;
+            expect(insideY).toBe(false);
           }
         }
+        // Must stay below the opaque overhead deck soffit (<= -1.0) so Mara at y=-2.4 is visible
+        expect(cam.position.y).toBeLessThan(-1.25);
+        expect(cam.position.y).toBeGreaterThan(-2.0);
       }
     }
   });
@@ -443,3 +455,31 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     expect(shouldSuppressContextualPrompt({ activeDialogue: null, player: { dead: true } }, 'none')).toBe(true);
     expect(shouldSuppressContextualPrompt({ activeDialogue: null, player: { dead: false } }, 'none')).toBe(false);
   });
+
+  it('GW-QA-R6-02: x=-4 lane camera clears the z=-96 chalk_arch pillar through z=-95..-104', () => {
+    const sim = new GameSim();
+    const kcam = new KineticCamera();
+    const cam = new THREE.PerspectiveCamera(54, 16 / 9, 0.2, 260);
+    sim.state.player.x = -4.0;
+    sim.state.player.y = 3.6;
+    sim.state.player.z = -92.0;
+    kcam.snapTo(sim.state);
+
+    for (let z = -94; z >= -105; z -= 1) {
+      sim.state.player.x = -4.0;
+      sim.state.player.y = 3.6;
+      sim.state.player.z = z;
+      for (let f = 0; f < 15; f++) {
+        kcam.updateGameplay(cam, sim.state, 1 / 60);
+      }
+      // Whenever camera is within the z=-96 chalk_arch Z footprint [-97.8, -94.2], it must clear the left pillar (|x| < 2.2)
+      if (cam.position.z >= -97.8 && cam.position.z <= -94.2) {
+        expect(Math.abs(cam.position.x)).toBeLessThan(2.2);
+      }
+      // Whenever z=-96 lies between Mara and the camera, camera must pull inward clear of the left pillar
+      if (z <= -95 && cam.position.z >= -96.5) {
+        expect(Math.abs(cam.position.x)).toBeLessThan(2.2);
+      }
+    }
+  });
+
