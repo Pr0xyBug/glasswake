@@ -259,3 +259,40 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     expect(kite.y).toBeLessThan(startY - 0.5);
   });
 });
+
+  it('GW-G10: last_release_key is never auto-picked up off floor and is granted by npc_bell_ringer_z2 with wrench_handoff', () => {
+    const sim = new GameSim();
+    const wrench = sim.state.loreItems.find((i) => i.id === 'last_release_key')!;
+    const br = sim.state.npcs.find((n) => n.id === 'npc_bell_ringer_z2')!;
+    // First place player right on top of wrench coords while keeping Bell-Ringer far away -> must NOT auto-pickup!
+    br.x = 50;
+    br.z = 50;
+    sim.state.player.x = wrench.x;
+    sim.state.player.y = wrench.y;
+    sim.state.player.z = wrench.z;
+    sim.stepFixed(EMPTY_INPUT);
+    expect(wrench.collected).toBe(false);
+
+    // Now move Bell-Ringer back into range -> Bell-Ringer grants wrench and emits wrench_handoff!
+    br.x = wrench.x;
+    br.z = wrench.z;
+    const events = sim.advance(1 / 60, EMPTY_INPUT);
+    expect(wrench.collected).toBe(true);
+    expect(sim.state.flags.bellRingerWrenchGiven).toBe(true);
+    expect(events.some((e) => e.type === 'wrench_handoff')).toBe(true);
+  });
+
+  it('QA Geometry: walking straight forward from Tamsin at x=-4 into Zone 2 never falls through a collision gap', () => {
+    const sim = new GameSim();
+    sim.state.player.x = -4.0;
+    sim.state.player.y = 0.0;
+    sim.state.player.z = -12.0;
+    // Shatter exit curtain so player can walk cleanly across z = -55 into Zone 2
+    for (const c of sim.state.curtains) c.shattered = true;
+    for (let i = 0; i < 650; i++) {
+      sim.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
+      if (sim.state.player.z < -60) break;
+    }
+    expect(sim.state.player.dead).toBe(false);
+    expect(sim.state.player.y).toBeGreaterThan(-3.0);
+  });

@@ -68,7 +68,8 @@ export class GameRenderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x284754);
-    this.scene.fog = new THREE.FogExp2(0x466674, 0.0085);
+    // GW-A02: Lighter warm coastal mist so Desktop showcases the golden sunset horizon cleanly!
+    this.scene.fog = new THREE.FogExp2(0x7c9294, 0.0046);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -307,8 +308,8 @@ export class GameRenderer {
       (this.scene.fog as THREE.FogExp2).density = 0.0085 + pFactor * 0.004;
     } else {
       this.sunLight.color.setHex(0xffe1b5);
-      (this.scene.fog as THREE.FogExp2).color.setHex(0x466674);
-      (this.scene.fog as THREE.FogExp2).density = 0.0085;
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x7c9294);
+      (this.scene.fog as THREE.FogExp2).density = 0.0046;
     }
 
     this.sunLight.position.set(p.x + 18, p.y + 32, p.z + 16);
@@ -412,12 +413,14 @@ export class GameRenderer {
       const b = state.boss;
       const inZone3 = state.zone === 3;
       this.bossVisual.root.visible = inZone3;
-      this.bossVisual.chainLinks.visible = false; // vesper_ix.glb has its own sculpted 2.52m bronze flail!
+      // GW-M08: Keep Vesper-IX's 3 golden ballast rings visibly tethered by their brass chains!
+      this.bossVisual.chainLinks.visible = inZone3 && !b.defeated;
       for (const bm of this.bossVisual.ballastMeshes) bm.visible = inZone3 && !b.defeated;
 
       if (inZone3) {
-        this.bossVisual.root.position.set(b.x, b.y, b.z);
-        this.bossVisual.root.rotation.y = b.yaw;
+        // GW-G15: Slump/collapse Vesper-IX onto the flagstones when defeated so he never stands upright!
+        this.bossVisual.root.position.set(b.x, b.defeated ? b.y - 0.55 : b.y, b.z);
+        this.bossVisual.root.rotation.set(b.defeated ? 0.45 : 0, b.yaw, b.defeated ? 0.14 : 0);
 
         if (this.bossVisual.coreP1) this.bossVisual.coreP1.visible = b.phase === 1 && !b.defeated;
         if (this.bossVisual.coreP2) this.bossVisual.coreP2.visible = b.phase === 2 && !b.defeated;

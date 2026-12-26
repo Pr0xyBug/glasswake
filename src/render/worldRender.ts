@@ -96,7 +96,27 @@ export class WorldRenderer {
     this.glassFloorMat = glassFloorMat;
     const surfaceMat = { timber: timberMat, salt: saltMat, copper: copperMat, glass: glassFloorMat };
 
-    // 1. Grounded platforms + pier curb trim (GW-A01)
+    // Helper: World-scale per-face BoxGeometry UVs so vertical retaining walls NEVER stretch (GW-A15)!
+    const createWorldUvBox = (w: number, h: number, d: number, tileM = 4.0): THREE.BoxGeometry => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const pos = geo.attributes.position;
+      const norm = geo.attributes.normal;
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const nx = Math.abs(norm.getX(i));
+        const ny = Math.abs(norm.getY(i));
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        if (ny > 0.5) uv.setXY(i, x / tileM, z / tileM);
+        else if (nx > 0.5) uv.setXY(i, z / tileM, y / tileM);
+        else uv.setXY(i, x / tileM, y / tileM);
+      }
+      uv.needsUpdate = true;
+      return geo;
+    };
+
+    // 1. Grounded platforms + pier curb trim (GW-A01 / GW-A15)
     for (const plat of state.platforms) {
       const w = plat.maxX - plat.minX;
       const h = plat.maxY - plat.minY;
@@ -104,7 +124,7 @@ export class WorldRenderer {
       const cx = (plat.minX + plat.maxX) * 0.5;
       const cy = (plat.minY + plat.maxY) * 0.5;
       const cz = (plat.minZ + plat.maxZ) * 0.5;
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), surfaceMat[plat.surface]);
+      const mesh = new THREE.Mesh(createWorldUvBox(w, h, d, plat.surface === 'salt' ? 9.0 : 5.5), surfaceMat[plat.surface]);
       mesh.position.set(cx, cy, cz);
       mesh.receiveShadow = true;
       this.zoneGroups[plat.zone].add(mesh);
@@ -136,7 +156,8 @@ export class WorldRenderer {
     addEnv(1, 'chalk_pier_segment', 0, -1.98, -4, 0, 1.0);
     if (!this.isMobile) addEnv(1, 'chalk_pier_segment', 0, -1.98, -16, 0, 1.0);
     addEnv(1, 'chalk_pier_segment', 0, -1.58, -35, 0, 1.0);
-    addEnv(1, 'chalk_arch', 0, 0, -17, 0, 1.35);
+    // GW-M05: Offset Zone 1 chalk_arch to z=-20.5 clear of chalk_pier_segment parapet rails!
+    addEnv(1, 'chalk_arch', 0, 0, -20.5, 0, 1.35);
     if (!this.isMobile) addEnv(1, 'chalk_arch', 0, 0.4, -33, 0, 1.35);
     if (!this.isMobile) addEnv(1, 'chalk_arch', 0, 1.4, -46, 0, 1.35);
     addEnv(1, 'tide_gauge', -6.8, 0, -12.5, Math.PI * 0.25, 1.15);
@@ -155,8 +176,9 @@ export class WorldRenderer {
     addEnv(2, 'chalk_arch', 0, 3.6, -96, 0, 1.45);
     addEnv(2, 'wind_sail_banner', -6.8, 3.6, -102, Math.PI * 0.1, 1.15, true);
     if (!this.isMobile) addEnv(2, 'wind_sail_banner', 6.8, 4.2, -124, -Math.PI * 0.12, 1.15, true);
-    addEnv(3, 'chalk_arch', -14.5, 2.0, -174, Math.PI * 0.35, 1.35);
-    addEnv(3, 'chalk_arch', 14.5, 2.0, -174, -Math.PI * 0.35, 1.35);
+    // GW-M05: Place Zone 3 flanking arches cleanly on clear rotunda floor (zero ledge clipping!)
+    addEnv(3, 'chalk_arch', -11.2, 2.0, -180.5, Math.PI * 0.16, 1.25);
+    addEnv(3, 'chalk_arch', 11.2, 2.0, -180.5, -Math.PI * 0.16, 1.25);
 
     // 3. Bottom-Faded Volumetric Sun-Shaft Cones (GW-A06 — ZERO flat grey floor discs!)
     const shaftMat = createSunShaftMaterial(0xffd275, isMobile ? 0.06 : 0.085);
@@ -185,10 +207,11 @@ export class WorldRenderer {
         const rope = bellModel.getObjectByName('bell_rope');
         const body = bellModel.getObjectByName('bell_body');
         if (rope) {
-          const ropeScale = Math.max(0.7, b.ropeLength / 2.2);
+          // GW-M01: bell_rope spans exact 0.839m (-0.839 -> 0.000); bell_body connects flush to chain tip!
+          const ropeScale = Math.max(0.7, (b.ropeLength - 1.375) / 0.839);
           rope.scale.y = ropeScale;
           if (body && body.parent === rope.parent) {
-            body.position.y -= (ropeScale - 1.0) * 1.45;
+            body.position.y -= (ropeScale - 1.0) * 0.839;
           }
         }
         pivot.add(bellModel);
@@ -293,8 +316,19 @@ export class WorldRenderer {
     // 11. Zone 3 Towering Suspended Storm-Ocean Wall + Phase 2/3 Storm Rain (GW-A02 / GW-A07)
     this.stormOceanMat = createStormOceanMaterial();
     this.stormOceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(116, 56, 32, 18), this.stormOceanMat);
-    this.stormOceanMesh.position.set(0, 24, -196);
+    this.stormOceanMesh.position.set(0, 23, -193);
     this.zoneGroups[3].add(this.stormOceanMesh);
+
+    // GW-A15: Stone parapet + misty foam spray skirt along Zone 3 back floor edge (z=-186) hiding floor-to-sky seam!
+    const backParapet = new THREE.Mesh(createWorldUvBox(42, 1.6, 1.8, 4.0), copperMat);
+    backParapet.position.set(0, 2.4, -186.2);
+    this.zoneGroups[3].add(backParapet);
+    const mistSkirt = new THREE.Mesh(
+      new THREE.PlaneGeometry(56, 8.5),
+      new THREE.MeshBasicMaterial({ color: 0x9fc2cc, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    mistSkirt.position.set(0, 4.6, -188.5);
+    this.zoneGroups[3].add(mistSkirt);
 
     const rainCount = isMobile ? 80 : 180;
     const rainPos = new Float32Array(rainCount * 3);

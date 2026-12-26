@@ -243,7 +243,7 @@ export class GameSim {
 
     // Collectible Lore Items (silently added to inventory, never pickup popups!)
     for (const item of s.loreItems) {
-      if (item.collected) continue;
+      if (item.collected || item.id === 'last_release_key') continue;
       const d = Math.hypot(p.x - item.x, p.z - item.z);
       if (d <= 2.2 && Math.abs(p.y - item.y) < 2.2) {
         item.collected = true;

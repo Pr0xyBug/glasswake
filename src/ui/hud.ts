@@ -343,7 +343,8 @@ export class HudController {
       '    <div class="opt-row"><span>Strike / Air Snap-Vault</span><span>Left Click / J / Gamepad X</span></div>' +
       '    <div class="opt-row"><span>Perfect Deflect (Gold)</span><span>Right Click / K / LB</span></div>' +
       '    <div class="opt-row"><span>Mend (Hold · 3 Resonance)</span><span>Q / Gamepad Y</span></div>' +
-      '    <div class="opt-row"><span>Talk / Inspect</span><span>E</span></div>' +
+      '    <div class="opt-row"><span>Camera Orbit</span><span>Alt+Drag / Middle-Drag / Touch Drag / Right Stick</span></div>' +
+      '    <div class="opt-row"><span>Talk / Inspect</span><span>E / Tap / Gamepad Y or LT</span></div>' +
       '    <div class="opt-row"><span>Inventory / Pause</span><span>Tab · Esc</span></div>' +
       '    <div class="modal-actions"><button class="btn btn-primary" id="gw-close-modal">Close</button></div>' +
       '  </div>' +
@@ -497,7 +498,8 @@ export class HudController {
     if (this.isTitle) return;
 
     const showTouch = window.innerWidth <= 920 && window.innerWidth > window.innerHeight;
-    this.touchControlsEl.classList.toggle('active', showTouch && this.activeModal === 'none');
+    this.touchControlsEl.classList.toggle('active', showTouch && !this.isTitle && this.activeModal === 'none' && !state.activeDialogue);
+    this.touchControlsEl.classList.toggle('dialogue-open', Boolean(state.activeDialogue));
     this.desktopAbilitiesEl.style.display = showTouch ? 'none' : 'flex';
 
     if (this.zoneCardTimer > 0) {
@@ -583,7 +585,7 @@ export class HudController {
         glyphHtml = isTouch
           ? '<span class="glyph-key">SURGE</span><span>Shatter Salt-Glass</span>'
           : '<span class="glyph-key">SHIFT</span><span>Surge through Salt-Glass</span>';
-      } else if (p.hp < p.maxHp && p.resonance >= 1) {
+      } else if (!p.dead && p.hp < p.maxHp && p.resonance >= 3) {
         glyphHtml = isTouch
           ? '<span class="glyph-key">HOLD MEND</span><span>Restore Glass Pip</span>'
           : '<span class="glyph-key">HOLD Q</span><span>Mend Glass Pip</span>';

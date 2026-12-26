@@ -112,6 +112,10 @@ export function harmonizeGlbMaterials(
         if (matIsEmissiveCore || isStrictEmissive) {
           if (m.emissive.getHex() === 0x000000) m.emissive.setHex(0xf4a836);
           m.emissiveIntensity = Math.min(1.65, Math.max(m.emissiveIntensity || 1.25, 1.45));
+        } else if (m.emissiveMap) {
+          // GW-M17: Preserve authored emissiveMap accents (Mara scarf/blade, enemy accents) safely below bloom threshold (1.15)!
+          if (m.emissive.getHex() === 0x000000) m.emissive.setHex(0xffffff);
+          m.emissiveIntensity = Math.min(m.emissiveIntensity || 0.65, 0.75);
         } else if (m.emissive && m.emissive.getHex() !== 0x000000) {
           m.emissive.setHex(0x000000);
           m.emissiveIntensity = 0;
