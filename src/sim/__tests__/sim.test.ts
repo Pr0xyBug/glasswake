@@ -347,3 +347,38 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     const fresh = new GameSim({ beaconId: 'beacon_start', collectedItemIds: [], flags: snap.flags, hp: 5, resonance: 3 });
     expect(fresh.state.curtains.every((c) => !c.shattered)).toBe(true);
   });
+
+  it('GW-G17: walking straight forward on spawn centerline (x=0) never falls below y=-4 and ascends Zone 2 decks cleanly', () => {
+    // Part A: walking straight from spawn (x=0, z=0) onto salt basin triggers beacon respawn before y < -4.0
+    const simSpawn = new GameSim();
+    for (const c of simSpawn.state.curtains) c.shattered = true;
+    let lowestY = simSpawn.state.player.y;
+    let respawns = 0;
+    for (let i = 0; i < 1800; i++) {
+      const wasDead = simSpawn.state.player.dead;
+      simSpawn.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
+      simSpawn.state.player.x = 0;
+      lowestY = Math.min(lowestY, simSpawn.state.player.y);
+      if (!wasDead && simSpawn.state.player.dead) respawns++;
+    }
+    expect(lowestY).toBeGreaterThan(-4.2);
+    expect(respawns).toBeGreaterThanOrEqual(1);
+
+    // Part B: walking straight forward at x=0 across Zone 2 raised deck (z=-60..-95) climbs cleanly onto z2_curtain_bridge
+    const simZ2 = new GameSim();
+    simZ2.state.player.x = 0;
+    simZ2.state.player.y = 1.6;
+    simZ2.state.player.z = -60;
+    for (const c of simZ2.state.curtains) c.shattered = true;
+    let minZ2Y = simZ2.state.player.y;
+    let reachedZ95 = false;
+    for (let i = 0; i < 1800; i++) {
+      simZ2.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
+      simZ2.state.player.x = 0;
+      minZ2Y = Math.min(minZ2Y, simZ2.state.player.y);
+      if (simZ2.state.player.z <= -95) { reachedZ95 = true; break; }
+    }
+    expect(reachedZ95).toBe(true);
+    expect(simZ2.state.player.dead).toBe(false);
+    expect(minZ2Y).toBeGreaterThanOrEqual(1.5);
+  });

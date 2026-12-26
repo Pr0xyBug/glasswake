@@ -418,8 +418,8 @@ export function stepPlayer(state: SimState, input: InputState, dt: number, event
     }
   }
 
-  // Fall below abyss safety -> respawn quickly
-  if (p.y < -12) {
+  // GW-G17: Fall below salt-basin plane (y = -2.4) -> respawn immediately before camera can clip under aqueduct
+  if (p.y < -3.5) {
     damagePlayer(state, events, p.hp, 'none', p.x, p.y, p.z);
   }
 
