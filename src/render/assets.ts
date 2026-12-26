@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { createContactShadowMaterial, createTelegraphMaterial } from './shader';
 
 export interface AssetManifest {
   version: number;
   milestone: string;
   models: Record<string, { url: string | null; scale: number; yOffset: number; animations: string[] }>;
   ui: Record<string, string | null>;
+  textures?: Record<string, { albedo: string; normal: string; roughness: string }>;
   audio: {
     music: Record<string, string | null>;
     ambience: Record<string, string | null>;
@@ -18,6 +20,34 @@ export interface LoadedGlbEntry {
   scene: THREE.Group;
   animations: THREE.AnimationClip[];
 }
+
+// QA P1: Load ONLY Title + Zone 1 GLBs at boot (<= 9 MB raw!)
+const INITIAL_BOOT_KEYS = [
+  'mara',
+  'tamsin',
+  'chalk_pier_segment',
+  'chalk_arch',
+  'buoy_bell',
+  'hurricane_lantern',
+  'wind_sail_banner',
+  'salt_glass_amphora',
+  'beacon_brazier',
+  'tide_gauge',
+  'dry_skiff',
+  'bollard_post',
+  'salt_glass_curtain',
+];
+
+const STREAMED_ZONE23_KEYS = [
+  'kite_drone',
+  'bell_ringer',
+  'barnacle_hulk',
+  'prism_sentinel',
+  'vesper_ix',
+  'verdigris_bridge',
+  'sluice_gate',
+  'prism_tower',
+];
 
 export class AnimatedGlbController {
   public readonly mixer: THREE.AnimationMixer;
@@ -40,9 +70,7 @@ export class AnimatedGlbController {
     next.clampWhenFinished = !loop;
     next.enabled = true;
     const prev = this.currentName ? this.actions.get(this.currentName) : undefined;
-    if (prev && prev !== next) {
-      prev.crossFadeTo(next, fade, false);
-    }
+    if (prev && prev !== next) prev.crossFadeTo(next, fade, false);
     next.play();
     this.currentName = name;
   }
@@ -52,16 +80,12 @@ export class AnimatedGlbController {
   }
 }
 
-/**
- * Harmonizes loaded GLB materials into GLASSWAKE's warm 70/20/10 painterly coastal palette
- * while preserving all WebP albedo/normal/emissive maps AND SkinnedMesh skinning.
- */
 export function harmonizeGlbMaterials(
   root: THREE.Object3D,
   opts: { isHero?: boolean; isMobile?: boolean; castShadow?: boolean; windUniforms?: { uTime: { value: number }; uWind: { value: number } } } = {},
 ): void {
   const rimCol = new THREE.Color(opts.isHero ? 0xffd275 : 0x7da3b5);
-  const rimStr = opts.isHero ? 0.34 : 0.22;
+  const rimStr = opts.isHero ? 0.30 : 0.18;
 
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -70,33 +94,30 @@ export function harmonizeGlbMaterials(
     mesh.receiveShadow = true;
 
     const nameLower = (mesh.name || '').toLowerCase();
-    const isEmissiveNode =
-      nameLower.includes('flame') ||
-      nameLower.includes('core') ||
-      nameLower.includes('prism') ||
-      nameLower.includes('lens') ||
-      nameLower.includes('globe') ||
-      nameLower.includes('blade');
+    // GW-M02 / GW-A05: STRICT emissive allowlist — NEVER matches stone/brass masonry like 'prism_tower'!
+    const isStrictEmissive = nameLower.includes('beacon_flame') || nameLower.includes('emissive_core');
+
+    // GW-M07: Cloth-only wind (NEVER sways banner_frame / mast!)
+    const isBannerCloth = nameLower.includes('banner_cloth') || nameLower === 'cloth';
 
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const clonedMats = mats.map((orig) => {
       const m = orig.clone() as THREE.MeshStandardMaterial;
       if (m.isMeshStandardMaterial) {
-        // Ensure metallic brass/copper catches coastal environment light and never renders black
-        m.envMapIntensity = 0.95;
+        m.envMapIntensity = 0.88;
         if (m.metalness > 0.85) m.metalness = 0.78;
         if (m.roughness < 0.18) m.roughness = 0.22;
 
-        // Selective bloom (> 1.05) on lanterns, flames, prism cores, lenses, and tuning-blade
-        if (isEmissiveNode || (m.emissive && m.emissive.getHex() !== 0x000000)) {
-          if (m.emissive.getHex() === 0x000000) {
-            m.emissive.setHex(0xf4a836);
-          }
-          m.emissiveIntensity = Math.max(m.emissiveIntensity || 1.0, 1.75);
+        const matIsEmissiveCore = (m.name || '').toLowerCase() === 'emissive_core';
+        if (matIsEmissiveCore || isStrictEmissive) {
+          if (m.emissive.getHex() === 0x000000) m.emissive.setHex(0xf4a836);
+          m.emissiveIntensity = Math.min(1.65, Math.max(m.emissiveIntensity || 1.25, 1.45));
+        } else if (m.emissive && m.emissive.getHex() !== 0x000000) {
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
         }
 
-        // Optional traveling vertex-cloth wind sway for wind_sail_banner.glb
-        if (opts.windUniforms && (nameLower.includes('sail') || nameLower.includes('cloth') || nameLower.includes('banner'))) {
+        if (opts.windUniforms && isBannerCloth) {
           m.side = THREE.DoubleSide;
           const wu = opts.windUniforms;
           m.onBeforeCompile = (shader) => {
@@ -109,14 +130,13 @@ export function harmonizeGlbMaterials(
                 [
                   '#include <begin_vertex>',
                   'float sailFlex = clamp((3.8 - transformed.y) / 3.4, 0.0, 1.0);',
-                  'float sway = sin(transformed.y * 2.2 + uTime * (2.8 + uWind * 3.2)) * (0.12 + uWind * 0.34);',
+                  'float sway = sin(transformed.y * 2.2 + uTime * (2.8 + uWind * 3.2)) * (0.10 + uWind * 0.28);',
                   'transformed.z += sway * sailFlex * sailFlex;',
                 ].join('\n'),
               );
           };
-          m.customProgramCacheKey = () => 'glasswake_wind_cloth';
+          m.customProgramCacheKey = () => 'glasswake_wind_cloth_v2';
         } else {
-          // Subtle coastal Fresnel rim lighting preserving WebP maps & SkinnedMesh skinning
           m.onBeforeCompile = (shader) => {
             shader.uniforms.uRimColor = { value: rimCol };
             shader.uniforms.uRimStrength = { value: rimStr };
@@ -132,7 +152,7 @@ export function harmonizeGlbMaterials(
                 ].join('\n'),
               );
           };
-          m.customProgramCacheKey = () => 'glasswake_rim_' + (opts.isHero ? 'hero' : 'env');
+          m.customProgramCacheKey = () => 'glasswake_rim_v2_' + (opts.isHero ? 'hero' : 'env');
         }
       }
       return m;
@@ -144,30 +164,18 @@ export function harmonizeGlbMaterials(
 export class AssetRegistry {
   public manifest: AssetManifest | null = null;
   public ready = false;
+  public zone23Ready = false;
   private gltfLoader = new GLTFLoader();
+  private texLoader = new THREE.TextureLoader();
   private loaded = new Map<string, LoadedGlbEntry>();
+  private zone23Promise: Promise<void> | null = null;
 
   public async loadManifestAndModels(): Promise<AssetManifest | null> {
     try {
       const res = await fetch('./assets/manifest.json');
       if (!res.ok) return null;
       this.manifest = (await res.json()) as AssetManifest;
-
-      const entries = Object.entries(this.manifest.models).filter(([, cfg]) => Boolean(cfg.url));
-      await Promise.all(
-        entries.map(async ([key, cfg]) => {
-          if (!cfg.url) return;
-          try {
-            const gltf: GLTF = await this.gltfLoader.loadAsync(cfg.url);
-            this.loaded.set(key, {
-              scene: gltf.scene,
-              animations: gltf.animations ?? [],
-            });
-          } catch (err) {
-            console.warn('Failed to load GLB:', key, err);
-          }
-        }),
-      );
+      await this.loadKeys(INITIAL_BOOT_KEYS);
       this.ready = true;
       return this.manifest;
     } catch {
@@ -175,14 +183,55 @@ export class AssetRegistry {
     }
   }
 
-  public getEntry(key: string): LoadedGlbEntry | null {
-    return this.loaded.get(key) ?? null;
+  public loadZone2And3(): Promise<void> {
+    if (this.zone23Ready) return Promise.resolve();
+    if (!this.zone23Promise) {
+      this.zone23Promise = this.loadKeys(STREAMED_ZONE23_KEYS).then(() => {
+        this.zone23Ready = true;
+      });
+    }
+    return this.zone23Promise;
   }
 
-  /**
-   * Clones any rigged/skinned GLB safely via SkeletonUtils.clone so skeletons and
-   * AnimationMixer instances never collide.
-   */
+  private async loadKeys(keys: string[]): Promise<void> {
+    if (!this.manifest) return;
+    await Promise.all(
+      keys.map(async (key) => {
+        if (this.loaded.has(key)) return;
+        const cfg = this.manifest!.models[key];
+        if (!cfg?.url) return;
+        try {
+          const gltf: GLTF = await this.gltfLoader.loadAsync(cfg.url);
+          this.loaded.set(key, { scene: gltf.scene, animations: gltf.animations ?? [] });
+        } catch (err) {
+          console.warn('Failed to load GLB:', key, err);
+        }
+      }),
+    );
+  }
+
+  public loadTextureSet(
+    key: 'pier_timber' | 'rotunda_flagstone' | 'salt_basin',
+    repeatX: number,
+    repeatY: number,
+  ): { map: THREE.Texture | null; normalMap: THREE.Texture | null; roughnessMap: THREE.Texture | null } {
+    const cfg = this.manifest?.textures?.[key];
+    if (!cfg) return { map: null, normalMap: null, roughnessMap: null };
+    const mk = (url: string, isColor: boolean) => {
+      const t = this.texLoader.load(url);
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(repeatX, repeatY);
+      if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    return {
+      map: mk(cfg.albedo, true),
+      normalMap: mk(cfg.normal, false),
+      roughnessMap: mk(cfg.roughness, false),
+    };
+  }
+
   public cloneRigged(
     key: string,
     opts: { isHero?: boolean; isMobile?: boolean } = {},
@@ -195,9 +244,6 @@ export class AssetRegistry {
     return { root: cloned, anim };
   }
 
-  /**
-   * Clones a static modular environment/prop GLB with harmonized materials.
-   */
   public cloneStatic(
     key: string,
     opts: { isMobile?: boolean; windUniforms?: { uTime: { value: number }; uWind: { value: number } } } = {},
@@ -208,6 +254,13 @@ export class AssetRegistry {
     harmonizeGlbMaterials(cloned, opts);
     return cloned;
   }
+}
+
+export function createContactShadow(radius = 0.85): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), createContactShadowMaterial());
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.03;
+  return m;
 }
 
 export interface MaraVisual {
@@ -222,10 +275,12 @@ export interface MaraVisual {
 
 export interface EnemyVisual {
   root: THREE.Group;
+  kind: 'barnacle_hulk' | 'kite_drone' | 'prism_sentinel';
   model: THREE.Group | null;
   anim: AnimatedGlbController | null;
   telegraphHalo: THREE.Mesh;
-  telegraphMat: THREE.MeshBasicMaterial;
+  telegraphMat: THREE.ShaderMaterial;
+  deathTimer: number;
 }
 
 export interface BossVisual {
@@ -236,9 +291,9 @@ export interface BossVisual {
   coreP2: THREE.Object3D | null;
   coreP3: THREE.Object3D | null;
   telegraphHalo: THREE.Mesh;
-  telegraphMat: THREE.MeshBasicMaterial;
-  ballastMeshes: THREE.Mesh[];
-  chainLine: THREE.Line;
+  telegraphMat: THREE.ShaderMaterial;
+  ballastMeshes: THREE.Group[];
+  chainLinks: THREE.InstancedMesh;
 }
 
 export function createMaraVisual(assets: AssetRegistry, isMobile: boolean): MaraVisual {
@@ -246,6 +301,8 @@ export function createMaraVisual(assets: AssetRegistry, isMobile: boolean): Mara
   let model: THREE.Group | null = null;
   let anim: AnimatedGlbController | null = null;
   const scarfBones: THREE.Object3D[] = [];
+
+  root.add(createContactShadow(0.75));
 
   const rigged = assets.cloneRigged('mara', { isHero: true, isMobile });
   if (rigged) {
@@ -301,6 +358,10 @@ export function createEnemyVisual(
   let model: THREE.Group | null = null;
   let anim: AnimatedGlbController | null = null;
 
+  if (kind !== 'kite_drone') {
+    root.add(createContactShadow(kind === 'barnacle_hulk' ? 1.3 : 1.1));
+  }
+
   const rigged = assets.cloneRigged(kind, { isMobile });
   if (rigged) {
     model = rigged.root;
@@ -309,20 +370,14 @@ export function createEnemyVisual(
     root.add(model);
   }
 
-  const telegraphMat = new THREE.MeshBasicMaterial({
-    color: 0xffd275,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const telegraphHalo = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.6, 24), telegraphMat);
+  const telegraphMat = createTelegraphMaterial();
+  const size = kind === 'barnacle_hulk' ? 4.2 : 3.2;
+  const telegraphHalo = new THREE.Mesh(new THREE.PlaneGeometry(size, size), telegraphMat);
   telegraphHalo.rotation.x = -Math.PI / 2;
-  telegraphHalo.position.y = kind === 'kite_drone' ? 0 : 0.18;
+  telegraphHalo.position.y = kind === 'kite_drone' ? -0.35 : 0.08;
   root.add(telegraphHalo);
 
-  return { root, model, anim, telegraphHalo, telegraphMat };
+  return { root, kind, model, anim, telegraphHalo, telegraphMat, deathTimer: 0 };
 }
 
 export function createBossVisual(assets: AssetRegistry, isMobile: boolean): BossVisual {
@@ -332,6 +387,8 @@ export function createBossVisual(assets: AssetRegistry, isMobile: boolean): Boss
   let coreP1: THREE.Object3D | null = null;
   let coreP2: THREE.Object3D | null = null;
   let coreP3: THREE.Object3D | null = null;
+
+  root.add(createContactShadow(2.6));
 
   const rigged = assets.cloneRigged('vesper_ix', { isHero: true, isMobile });
   if (rigged) {
@@ -347,37 +404,39 @@ export function createBossVisual(assets: AssetRegistry, isMobile: boolean): Boss
     root.add(model);
   }
 
-  const telegraphMat = new THREE.MeshBasicMaterial({
-    color: 0xffd275,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const telegraphHalo = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.6, 32), telegraphMat);
+  const telegraphMat = createTelegraphMaterial();
+  const telegraphHalo = new THREE.Mesh(new THREE.PlaneGeometry(8.0, 8.0), telegraphMat);
   telegraphHalo.rotation.x = -Math.PI / 2;
-  telegraphHalo.position.y = 0.25;
+  telegraphHalo.position.y = 0.09;
   root.add(telegraphHalo);
 
-  const ballastMeshes: THREE.Mesh[] = [];
-  const nodeMat = new THREE.MeshStandardMaterial({
+  // GW-A06 / GW-M08: Sculpted bronze censer weights + 3D Instanced Brass Chain Links!
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xb88635, metalness: 0.72, roughness: 0.32 });
+  const glowMat = new THREE.MeshStandardMaterial({
     color: 0xffd275,
     emissive: new THREE.Color(0xf4a836),
-    emissiveIntensity: 1.75,
-    metalness: 0.5,
-    roughness: 0.25,
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
   });
+  const ballastMeshes: THREE.Group[] = [];
   for (let i = 0; i < 3; i++) {
-    ballastMeshes.push(new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), nodeMat));
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 8, 18), brassMat);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 1), glowMat);
+    g.add(ring, core);
+    ballastMeshes.push(g);
   }
-  const chainGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-  ]);
-  const chainLine = new THREE.Line(chainGeo, new THREE.LineBasicMaterial({ color: 0xd9a14a }));
 
-  return { root, model, anim, coreP1, coreP2, coreP3, telegraphHalo, telegraphMat, ballastMeshes, chainLine };
+  const chainLinks = new THREE.InstancedMesh(new THREE.TorusGeometry(0.18, 0.055, 6, 12), brassMat, 24);
+  const initCol = new THREE.Color(0xd9a14a);
+  const zeroM = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (let i = 0; i < 24; i++) {
+    chainLinks.setMatrixAt(i, zeroM);
+    chainLinks.setColorAt(i, initCol);
+  }
+  chainLinks.instanceMatrix.needsUpdate = true;
+  if (chainLinks.instanceColor) chainLinks.instanceColor.needsUpdate = true;
+  chainLinks.frustumCulled = false;
+
+  return { root, model, anim, coreP1, coreP2, coreP3, telegraphHalo, telegraphMat, ballastMeshes, chainLinks };
 }

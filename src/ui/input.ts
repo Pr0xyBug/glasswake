@@ -55,6 +55,9 @@ export class InputManager {
   private draggingCamera = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private touchOrbitId: number | null = null;
+  private lastTouchX = 0;
+  private lastTouchY = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.loadBindings();
@@ -64,6 +67,9 @@ export class InputManager {
     window.addEventListener('mousemove', this.handleMouseMove);
     window.addEventListener('mouseup', this.handleMouseUp);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('touchstart', this.handleTouchStart, { passive: true });
+    canvas.addEventListener('touchmove', this.handleTouchMove, { passive: true });
+    canvas.addEventListener('touchend', this.handleTouchEnd, { passive: true });
   }
 
   private loadBindings(): void {
@@ -118,7 +124,11 @@ export class InputManager {
   private handleMouseDown = (e: MouseEvent): void => {
     this.mode = 'keyboard';
     if (this.onAnyInteract) this.onAnyInteract();
-    if (e.button === 0) {
+    if (e.button === 0 && e.altKey) {
+      this.draggingCamera = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+    } else if (e.button === 0) {
       this.queued.attack = true;
     } else if (e.button === 2) {
       this.queued.deflect = true;
@@ -147,6 +157,42 @@ export class InputManager {
 
   private handleMouseUp = (): void => {
     this.draggingCamera = false;
+  };
+
+  private handleTouchStart = (e: TouchEvent): void => {
+    this.mode = 'touch';
+    if (this.onAnyInteract) this.onAnyInteract();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.clientX > window.innerWidth * 0.45 && this.touchOrbitId === null) {
+        this.touchOrbitId = t.identifier;
+        this.lastTouchX = t.clientX;
+        this.lastTouchY = t.clientY;
+      }
+    }
+  };
+
+  private handleTouchMove = (e: TouchEvent): void => {
+    if (this.touchOrbitId === null || !this.onOrbitDelta) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === this.touchOrbitId) {
+        const dx = t.clientX - this.lastTouchX;
+        const dy = t.clientY - this.lastTouchY;
+        this.lastTouchX = t.clientX;
+        this.lastTouchY = t.clientY;
+        this.onOrbitDelta(dx * 0.0055 * this.cameraSensitivity, dy * 0.0035 * this.cameraSensitivity);
+      }
+    }
+  };
+
+  private handleTouchEnd = (e: TouchEvent): void => {
+    if (this.touchOrbitId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === this.touchOrbitId) {
+        this.touchOrbitId = null;
+      }
+    }
   };
 
   public setTouchStick(x: number, z: number): void {
@@ -214,6 +260,7 @@ export class InputManager {
       if (just(1) || just(7)) this.queued.surge = true; // B / RT
       if (just(2)) this.queued.attack = true; // X
       if (just(4) || just(5)) this.queued.deflect = true; // LB / RB
+      if (just(3) || just(6)) this.queued.interact = true; // Y tap or LT to Interact (GW-G03)
       if (btn(3)) mendHeld = true; // Y hold to Mend
       if (just(9) && this.onTogglePause) this.onTogglePause();
 

@@ -43,8 +43,19 @@ export function stepEnemies(state: SimState, dt: number, events: SimEvent[]): vo
         if (distXZ > 3.2) {
           e.aiState = 'chase';
           const speed = 3.8;
-          e.x += (dx / (distXZ || 1)) * speed * dt;
-          e.z += (dz / (distXZ || 1)) * speed * dt;
+          const nx = e.x + (dx / (distXZ || 1)) * speed * dt;
+          const nz = e.z + (dz / (distXZ || 1)) * speed * dt;
+          const homePlat = state.platforms.find(
+            (pl) => e.homeX >= pl.minX && e.homeX <= pl.maxX && e.homeZ >= pl.minZ && e.homeZ <= pl.maxZ,
+          );
+          if (homePlat) {
+            e.x = Math.max(homePlat.minX + 1.2, Math.min(homePlat.maxX - 1.2, nx));
+            e.z = Math.max(homePlat.minZ + 1.2, Math.min(homePlat.maxZ - 1.2, nz));
+            e.y = homePlat.maxY;
+          } else {
+            e.x = nx;
+            e.z = nz;
+          }
         } else if (e.aiTimer <= 0) {
           e.aiState = 'windup';
           // Alternate Gold-deflectable sweep and Red unblockable overhead slam
@@ -65,6 +76,9 @@ export function stepEnemies(state: SimState, dt: number, events: SimEvent[]): vo
           e.telegraph = 'gold';
           e.aiTimer = 0.60;
           e.attackHitDone = false;
+          e.diveTargetX = p.x;
+          e.diveTargetY = p.y + 1.1;
+          e.diveTargetZ = p.z;
         }
       } else if (e.kind === 'prism_sentinel') {
         if (e.aiTimer <= 0) {
@@ -100,6 +114,16 @@ export function stepEnemies(state: SimState, dt: number, events: SimEvent[]): vo
         }
       }
     } else if (e.aiState === 'attack') {
+      if (e.kind === 'kite_drone' && e.diveTargetX !== undefined && e.diveTargetY !== undefined && e.diveTargetZ !== undefined) {
+        const ddx = e.diveTargetX - e.x;
+        const ddy = e.diveTargetY - e.y;
+        const ddz = e.diveTargetZ - e.z;
+        const dd = Math.hypot(ddx, ddy, ddz) || 1;
+        const diveSpeed = 16.5;
+        e.x += (ddx / dd) * Math.min(dd, diveSpeed * dt);
+        e.y += (ddy / dd) * Math.min(dd, diveSpeed * dt);
+        e.z += (ddz / dd) * Math.min(dd, diveSpeed * dt);
+      }
       if (!e.attackHitDone) {
         const hitRange = e.attackKind === 'beam' ? 7.5 : e.kind === 'kite_drone' ? 3.2 : 3.6;
         if (distXZ <= hitRange && Math.abs(dy) < 2.6) {
@@ -117,6 +141,9 @@ export function stepEnemies(state: SimState, dt: number, events: SimEvent[]): vo
         e.aiTimer = 0.85;
       }
     } else if (e.aiState === 'recover') {
+      if (e.kind === 'kite_drone') {
+        e.y += (e.homeY - e.y) * Math.min(1, dt * 4.5);
+      }
       if (e.aiTimer <= 0) {
         e.aiState = 'idle';
         e.aiTimer = 0.45;

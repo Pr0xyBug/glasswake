@@ -133,6 +133,9 @@ export interface EnemyState {
   staggerTimer: number;
   hitFlash: number;
   attackHitDone: boolean;
+  diveTargetX?: number;
+  diveTargetY?: number;
+  diveTargetZ?: number;
 }
 
 export interface BallastNode {
@@ -267,6 +270,8 @@ export type SimEvent =
   | { type: 'player_respawn'; x: number; y: number; z: number }
   | { type: 'zone_entered'; zone: ZoneId; title: string; subtitle: string }
   | { type: 'boss_wake'; name: string }
+  | { type: 'boss_reset' }
+  | { type: 'wrench_handoff'; itemName: string }
   | { type: 'boss_phase'; phase: 2 | 3; x: number; y: number; z: number }
   | { type: 'boss_defeated'; x: number; y: number; z: number }
   | { type: 'dialogue'; speaker: string; lines: string[] }
@@ -314,4 +319,5 @@ export interface SimState {
   onboarding: OnboardingUsed;
   activeDialogue: { speaker: string; lines: string[]; index: number } | null;
   endingTimer: number;
+  endingShown: boolean;
 }

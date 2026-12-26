@@ -46,6 +46,7 @@ const hud = new HudController(hudRoot, input, {
     sim = new GameSim();
     isTitleMode = false;
     hud.setTitleMode(false, true);
+    void renderer.preloadZone2And3();
     hud.showZoneCard(ZONE_TITLES[1].title, ZONE_TITLES[1].subtitle);
     renderer.kineticCam.snapTo(sim.state);
     writeSave(sim.toSaveSnapshot());
@@ -55,6 +56,7 @@ const hud = new HudController(hudRoot, input, {
     sim = new GameSim(loadSave());
     isTitleMode = false;
     hud.setTitleMode(false, true);
+    void renderer.preloadZone2And3();
     const meta = ZONE_TITLES[sim.state.zone];
     hud.showZoneCard(meta.title, meta.subtitle);
     renderer.kineticCam.snapTo(sim.state);
@@ -112,6 +114,7 @@ interface GlasswakeTestHook {
   getRenderStats: () => renderer.getStats(),
   startNewRun: () => {
     sim = new GameSim();
+    void renderer.preloadZone2And3();
     isTitleMode = false;
     hud.setTitleMode(false, true);
     hud.showZoneCard(ZONE_TITLES[1].title, ZONE_TITLES[1].subtitle);
@@ -122,6 +125,7 @@ interface GlasswakeTestHook {
       isTitleMode = false;
       hud.setTitleMode(false, true);
     }
+    void renderer.preloadZone2And3();
     sim.teleportToZone(z);
     for (let i = 0; i < 6; i++) sim.stepFixed(EMPTY_INPUT);
     renderer.kineticCam.snapTo(sim.state);
@@ -181,6 +185,8 @@ function frame(now: number): void {
           hud.showZoneCard(ev.title, ev.subtitle);
         } else if (ev.type === 'beacon_lit' || ev.type === 'item_collected' || ev.type === 'boss_defeated') {
           writeSave(sim.toSaveSnapshot());
+        } else if (ev.type === 'wrench_handoff') {
+          hud.showToast('Obtained: Counterweight Wrench — Bell-Ringer\'s cracked lens broke Oren\'s lock.');
         } else if (ev.type === 'hit_stop') {
           input.rumble(Math.min(1, ev.shake), Math.round(ev.duration * 1000));
         }

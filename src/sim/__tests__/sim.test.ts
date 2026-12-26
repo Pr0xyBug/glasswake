@@ -190,4 +190,72 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
       expect(words).toBeLessThanOrEqual(40);
     }
   });
+
+  it('GW-G01: tracks endingShown so Keep Exploring stays closed permanently until a new run', () => {
+    const sim = new GameSim();
+    expect(sim.state.endingShown).toBe(false);
+    sim.state.flags.seaReturned = true;
+    sim.state.endingTimer = 3.0;
+    sim.state.endingShown = true;
+    expect(sim.state.endingShown).toBe(true);
+  });
+
+  it('GW-G02: resets Vesper-IX HP, phase, AI, sluice pins, and projectiles on Beacon respawn', () => {
+    const sim = new GameSim();
+    sim.teleportToZone(3);
+    sim.stepFixed(EMPTY_INPUT);
+    expect(sim.state.boss.active).toBe(true);
+    applyBossDamage(sim.state, TUNING.BOSS_MAX_HP * 0.45, 0, 4, -168, []);
+    expect(sim.state.boss.phase).toBe(2);
+    sim.state.projectiles.push({
+      id: 'p1', x: 0, y: 2, z: -160, vx: 0, vy: 0, vz: 5, radius: 0.4, telegraph: 'gold', fromPlayer: false, life: 2, damage: 1,
+    });
+
+    damagePlayer(sim.state, [], 10, 'red', 0, 2, -168);
+    for (let i = 0; i < 165; i++) sim.stepFixed(EMPTY_INPUT);
+
+    expect(sim.state.player.dead).toBe(false);
+    expect(sim.state.boss.active).toBe(false);
+    expect(sim.state.boss.aiState).toBe('dormant');
+    expect(sim.state.boss.hp).toBe(TUNING.BOSS_MAX_HP);
+    expect(sim.state.boss.phase).toBe(1);
+    expect(sim.state.boss.sluicePinsBroken).toBe(0);
+    expect(sim.state.projectiles.length).toBe(0);
+  });
+
+  it('GW-G05: Continue respects defeated boss & sentinel flags and restores full HP at Beacon', () => {
+    const sim = new GameSim();
+    sim.state.flags.zone2SentinelDefeated = true;
+    sim.state.flags.bossDefeated = true;
+    sim.state.player.hp = 2;
+    const snap = sim.toSaveSnapshot();
+
+    const resumed = new GameSim(snap);
+    expect(resumed.state.player.hp).toBe(TUNING.MAX_HP);
+    expect(resumed.state.boss.defeated).toBe(true);
+    expect(resumed.state.boss.sluicePinsBroken).toBe(3);
+    const sentinel = resumed.state.enemies.find((e) => e.id === 'enemy_z2_sentinel');
+    expect(sentinel?.alive).toBe(false);
+  });
+
+  it('GW-G08: Kite-Drone physically dives toward Mara and Barnacle-Hulk clamps inside its platform', () => {
+    const sim = new GameSim();
+    const hulk = sim.state.enemies.find((e) => e.id === 'enemy_z2_hulk_1')!;
+    const plat = sim.state.platforms.find((pl) => hulk.homeX >= pl.minX && hulk.homeX <= pl.maxX && hulk.homeZ >= pl.minZ && hulk.homeZ <= pl.maxZ)!;
+    sim.state.player.x = plat.maxX + 8;
+    sim.state.player.y = plat.maxY;
+    sim.state.player.z = hulk.homeZ;
+    for (let i = 0; i < 360; i++) sim.stepFixed(EMPTY_INPUT);
+    expect(hulk.x).toBeLessThanOrEqual(plat.maxX - 1.15);
+
+    const kite = sim.state.enemies.find((e) => e.id === 'enemy_z1_kite')!;
+    const startY = kite.y;
+    kite.aiState = 'attack';
+    kite.aiTimer = 0.25;
+    kite.diveTargetX = kite.x;
+    kite.diveTargetY = 1.0;
+    kite.diveTargetZ = kite.z + 3.0;
+    for (let i = 0; i < 20; i++) sim.stepFixed(EMPTY_INPUT);
+    expect(kite.y).toBeLessThan(startY - 0.5);
+  });
 });

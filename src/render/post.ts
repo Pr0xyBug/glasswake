@@ -9,31 +9,23 @@ const VignetteGrainShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
-    uGrain: { value: 0.02 },
-    uVignette: { value: 0.28 },
+    uGrain: { value: 0.018 },
+    uVignette: { value: 0.24 },
   },
-  vertexShader: [
-    'varying vec2 vUv;',
-    'void main() {',
-    '  vUv = uv;',
-    '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
-    '}',
-  ].join('\n'),
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: [
     'uniform sampler2D tDiffuse;',
     'uniform float uTime;',
     'uniform float uGrain;',
     'uniform float uVignette;',
     'varying vec2 vUv;',
-    'float hash(vec2 p) {',
-    '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);',
-    '}',
+    'float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }',
     'void main() {',
     '  vec4 col = texture2D(tDiffuse, vUv);',
     '  vec2 d = vUv - 0.5;',
-    '  float vig = 1.0 - dot(d, d) * uVignette * 2.2;',
+    '  float vig = 1.0 - dot(d, d) * uVignette * 2.0;',
     '  float n = (hash(vUv * 512.0 + fract(uTime)) - 0.5) * uGrain;',
-    '  col.rgb = col.rgb * clamp(vig, 0.65, 1.0) + vec3(n);',
+    '  col.rgb = col.rgb * clamp(vig, 0.70, 1.0) + vec3(n);',
     '  gl_FragColor = col;',
     '}',
   ].join('\n'),
@@ -52,9 +44,7 @@ export class PostPipeline {
     isMobile: boolean,
   ) {
     this.enabled = !isMobile;
-    if (this.enabled) {
-      this.initComposer();
-    }
+    if (this.enabled) this.initComposer();
   }
 
   private initComposer(): void {
@@ -63,8 +53,8 @@ export class PostPipeline {
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-    // Selective bloom: threshold > 1.0 so ONLY glowing lanterns, prism cores, blade smears, and tells bloom!
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.48, 0.42, 1.05);
+    // GW-M02 / GW-A05: Threshold 1.15, strength 0.36 so stone/brass masonry & Vesper-IX cores stay crisp!
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.36, 0.36, 1.15);
     this.composer.addPass(this.bloomPass);
 
     this.vignettePass = new ShaderPass(VignetteGrainShader);
@@ -76,25 +66,17 @@ export class PostPipeline {
   public setQuality(mode: 'auto' | 'high' | 'mobile', isMobileViewport: boolean): void {
     const wantPost = mode === 'high' || (mode === 'auto' && !isMobileViewport);
     this.enabled = wantPost;
-    if (wantPost && !this.composer) {
-      this.initComposer();
-    }
+    if (wantPost && !this.composer) this.initComposer();
   }
 
   public resize(w: number, h: number): void {
-    if (this.composer) {
-      this.composer.setSize(w, h);
-    }
-    if (this.bloomPass) {
-      this.bloomPass.setSize(w, h);
-    }
+    if (this.composer) this.composer.setSize(w, h);
+    if (this.bloomPass) this.bloomPass.setSize(w, h);
   }
 
   public render(time: number): void {
     if (this.enabled && this.composer) {
-      if (this.vignettePass) {
-        this.vignettePass.uniforms.uTime.value = time;
-      }
+      if (this.vignettePass) this.vignettePass.uniforms.uTime.value = time;
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);

@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "milestone": "M2-art-audio-hotswap",
+  "version": 4,
+  "milestone": "round-2-art-polish",
   "models": {
     "mara": {
       "url": "./assets/models/characters/mara.glb",
@@ -197,7 +197,8 @@
     "ability_surge": "./assets/ui/hud-ability-surge.png",
     "ability_deflect": "./assets/ui/hud-ability-deflect.png",
     "ability_mend": "./assets/ui/hud-ability-mend.png",
-    "turn_phone": "./assets/ui/hud-turn-phone.png"
+    "turn_phone": "./assets/ui/hud-turn-phone.png",
+    "satchel": "./assets/ui/hud-satchel.png"
   },
   "audio": {
     "music": {
@@ -340,6 +341,23 @@
       "ui_pause": [
         "./assets/audio/sfx/sfx_ui_pause.ogg"
       ]
+    }
+  },
+  "textures": {
+    "pier_timber": {
+      "albedo": "./assets/textures/pier_timber_albedo.webp",
+      "normal": "./assets/textures/pier_timber_normal.webp",
+      "roughness": "./assets/textures/pier_timber_roughness.webp"
+    },
+    "rotunda_flagstone": {
+      "albedo": "./assets/textures/rotunda_flagstone_albedo.webp",
+      "normal": "./assets/textures/rotunda_flagstone_normal.webp",
+      "roughness": "./assets/textures/rotunda_flagstone_roughness.webp"
+    },
+    "salt_basin": {
+      "albedo": "./assets/textures/salt_basin_albedo.webp",
+      "normal": "./assets/textures/salt_basin_normal.webp",
+      "roughness": "./assets/textures/salt_basin_roughness.webp"
     }
   }
 }

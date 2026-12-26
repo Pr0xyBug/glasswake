@@ -77,8 +77,23 @@ export class GameSim {
       for (const item of loreItems) {
         if (save.collectedItemIds.includes(item.id)) item.collected = true;
       }
-      player.hp = Math.min(player.maxHp, Math.max(1, save.hp));
-      player.resonance = Math.min(player.maxResonance, Math.max(0, save.resonance));
+      player.hp = player.maxHp;
+      player.resonance = Math.min(player.maxResonance, Math.max(3, save.resonance));
+    }
+
+    const enemies = createEnemies();
+    if (flags.zone2SentinelDefeated) {
+      const sent = enemies.find((e) => e.id === 'enemy_z2_sentinel');
+      if (sent) sent.alive = false;
+    }
+
+    const boss = createBoss();
+    if (flags.bossDefeated) {
+      boss.defeated = true;
+      boss.active = false;
+      boss.hp = 0;
+      boss.sluicePinsBroken = 3;
+      boss.aiState = 'defeated';
     }
 
     return {
@@ -97,8 +112,8 @@ export class GameSim {
       beacons,
       loreItems,
       npcs: createNpcs(),
-      enemies: createEnemies(),
-      boss: createBoss(),
+      enemies,
+      boss,
       projectiles: [],
       flags,
       onboarding: {
@@ -111,6 +126,7 @@ export class GameSim {
       },
       activeDialogue: null,
       endingTimer: 0,
+      endingShown: Boolean(flags.bossDefeated),
     };
   }
 
@@ -191,10 +207,13 @@ export class GameSim {
 
     if (!s.player.dead) this.stepWorldInteractions(input);
 
-    // Zone transition detection
+    if (s.boss.active && s.activeDialogue) {
+      s.activeDialogue = null;
+    }
     const newZone = getZoneForZ(s.player.z);
     if (newZone !== s.zone) {
       s.zone = newZone;
+      s.activeDialogue = null;
       const meta = ZONE_TITLES[newZone];
       this.eventQueue.push({ type: 'zone_entered', zone: newZone, title: meta.title, subtitle: meta.subtitle });
     }
@@ -243,6 +262,7 @@ export class GameSim {
           if (wrench && !wrench.collected) {
             wrench.collected = true;
             this.eventQueue.push({ type: 'item_collected', id: wrench.id, name: wrench.name });
+            this.eventQueue.push({ type: 'wrench_handoff', itemName: wrench.name });
           }
         }
       }

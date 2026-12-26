@@ -40,7 +40,7 @@ export function createLoreItems(): LoreItem[] {
       x: -2.2,
       y: 4.9,
       z: -131.5,
-      description: 'Heavy brass spanner handed over by the cracked-lens Bell-Ringer. Its jaws are sized for the three sluice-pins keeping the storm wall locked.',
+      description: 'Heavy brass spanner handed over by the Bell-Ringer. Its cracked lens broke Oren’s lock directive, leaving it the only automaton that still opens the sluice-pins.',
       collected: false,
     },
   ];

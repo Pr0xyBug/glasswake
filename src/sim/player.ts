@@ -149,6 +149,25 @@ export function stepPlayer(state: SimState, input: InputState, dt: number, event
       p.airChainCount = 0;
       refundSurge(p);
       p.airJumpAvailable = true;
+      state.projectiles.length = 0;
+      if (state.boss.active && !state.boss.defeated) {
+        const b = state.boss;
+        b.active = false;
+        b.hp = b.maxHp;
+        b.phase = 1;
+        b.aiState = 'dormant';
+        b.aiTimer = 0;
+        b.telegraph = 'none';
+        b.staggerTimer = 0;
+        b.hitFlash = 0;
+        b.attackHitDone = false;
+        b.sluicePinsBroken = 0;
+        b.chainSpeed = 1.1;
+        b.x = 0;
+        b.y = 2.0;
+        b.z = -168.0;
+        events.push({ type: 'boss_reset' });
+      }
       events.push({ type: 'player_respawn', x: p.x, y: p.y + 1.0, z: p.z });
     }
     return;

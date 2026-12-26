@@ -6,6 +6,9 @@ export interface PainterlyOptions {
   rimStrength?: number;
   roughness?: number;
   metalness?: number;
+  map?: THREE.Texture | null;
+  normalMap?: THREE.Texture | null;
+  roughnessMap?: THREE.Texture | null;
   emissive?: number;
   emissiveIntensity?: number;
   transparent?: boolean;
@@ -16,8 +19,11 @@ export interface PainterlyOptions {
 export function createPainterlyMaterial(opts: PainterlyOptions): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: opts.color,
-    roughness: opts.roughness ?? 0.72,
-    metalness: opts.metalness ?? 0.14,
+    map: opts.map ?? null,
+    normalMap: opts.normalMap ?? null,
+    roughnessMap: opts.roughnessMap ?? null,
+    roughness: opts.roughness ?? 0.78,
+    metalness: opts.metalness ?? 0.12,
     emissive: opts.emissive !== undefined ? new THREE.Color(opts.emissive) : new THREE.Color(0x000000),
     emissiveIntensity: opts.emissiveIntensity ?? 0,
     transparent: opts.transparent ?? false,
@@ -25,71 +31,117 @@ export function createPainterlyMaterial(opts: PainterlyOptions): THREE.MeshStand
     side: opts.side ?? THREE.FrontSide,
   });
 
-  const rimCol = new THREE.Color(opts.rimColor ?? 0x7193a4);
-  const rimStr = opts.rimStrength ?? 0.36;
+  const rimCol = new THREE.Color(opts.rimColor ?? 0x7da3b5);
+  const rimStr = opts.rimStrength ?? 0.28;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uRimColor = { value: rimCol };
     shader.uniforms.uRimStrength = { value: rimStr };
-
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosPaint;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldPosPaint = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-
-    const fragInject = [
-      'float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));',
-      'float brush = sin(vWorldPosPaint.x * 5.2 + vWorldPosPaint.z * 3.7) * cos(vWorldPosPaint.y * 4.1 - vWorldPosPaint.z * 2.3) * 0.045;',
-      'float qLum = lum < 0.24 ? mix(lum, 0.17, 0.45) : lum < 0.58 ? mix(lum, 0.46, 0.40) : mix(lum, 0.86, 0.32);',
-      'float scale = (qLum + brush) / max(lum, 0.001);',
-      'gl_FragColor.rgb *= clamp(scale, 0.72, 1.28);',
-      'vec3 viewDir = normalize(vViewPosition);',
-      'float fresnel = pow(1.0 - max(dot(normalize(vNormal), viewDir), 0.0), 2.8);',
-      'gl_FragColor.rgb += uRimColor * fresnel * uRimStrength;',
-      '#include <dithering_fragment>',
-    ].join('\n');
-
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nvarying vec3 vWorldPosPaint;')
-      .replace('#include <dithering_fragment>', fragInject);
+      .replace('#include <common>', '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;')
+      .replace(
+        '#include <dithering_fragment>',
+        [
+          'vec3 viewDir = normalize(vViewPosition);',
+          'float fresnel = pow(1.0 - max(dot(normalize(vNormal), viewDir), 0.0), 3.0);',
+          'gl_FragColor.rgb += uRimColor * fresnel * uRimStrength;',
+          '#include <dithering_fragment>',
+        ].join('\n'),
+      );
   };
-  mat.customProgramCacheKey = () => 'painterly_' + rimCol.getHexString() + '_' + rimStr.toFixed(2);
+  mat.customProgramCacheKey = () => 'painterly_v2_' + rimCol.getHexString() + '_' + rimStr.toFixed(2);
   return mat;
+}
+
+export function createPainterlySkydomeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uStorm: { value: 0 } },
+    vertexShader: [
+      'varying vec3 vDir;',
+      'void main() {',
+      '  vDir = normalize(position);',
+      '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+      '}',
+    ].join('\n'),
+    fragmentShader: [
+      'uniform float uTime;',
+      'uniform float uStorm;',
+      'varying vec3 vDir;',
+      'float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+      'float noise(vec2 p) {',
+      '  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);',
+      '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);',
+      '}',
+      'void main() {',
+      '  float h = clamp(vDir.y, -0.25, 1.0);',
+      '  vec3 zenith = mix(vec3(0.11, 0.24, 0.32), vec3(0.05, 0.08, 0.13), uStorm);',
+      '  vec3 midSky = mix(vec3(0.28, 0.45, 0.53), vec3(0.14, 0.19, 0.26), uStorm);',
+      '  vec3 horizon = mix(vec3(0.86, 0.69, 0.45), vec3(0.62, 0.26, 0.22), uStorm);',
+      '  vec3 mistLow = mix(vec3(0.46, 0.60, 0.66), vec3(0.20, 0.23, 0.28), uStorm);',
+      '  vec3 col = h >= 0.0 ? mix(horizon, midSky, smoothstep(0.0, 0.32, h)) : mix(horizon, mistLow, smoothstep(0.0, -0.22, h));',
+      '  col = mix(col, zenith, smoothstep(0.24, 0.88, max(h, 0.0)));',
+      '  float ang = atan(vDir.x, vDir.z);',
+      '  float c1 = noise(vec2(ang * 3.0 + uTime * 0.018, h * 7.0));',
+      '  float c2 = noise(vec2(ang * 6.5 - uTime * 0.025, h * 13.0 + 2.0));',
+      '  float cloud = smoothstep(0.46, 0.78, c1 * 0.65 + c2 * 0.35) * smoothstep(0.02, 0.18, h) * smoothstep(0.82, 0.32, h);',
+      '  vec3 cloudCol = mix(vec3(0.93, 0.84, 0.70), vec3(0.40, 0.34, 0.38), uStorm);',
+      '  col = mix(col, cloudCol, cloud * 0.44);',
+      '  float sunDot = max(dot(normalize(vDir), normalize(vec3(0.22, 0.24, -0.94))), 0.0);',
+      '  col += mix(vec3(1.0, 0.80, 0.45), vec3(0.95, 0.34, 0.22), uStorm) * pow(sunDot, 7.0) * 0.44;',
+      '  float tower = step(0.72, noise(vec2(floor(ang * 14.0), 1.3))) * 0.055 + 0.018;',
+      '  float sil = smoothstep(tower + 0.008, tower - 0.004, h) * smoothstep(-0.06, 0.0, h);',
+      '  col = mix(col, vec3(0.14, 0.24, 0.30), sil * 0.55);',
+      '  gl_FragColor = vec4(col, 1.0);',
+      '}',
+    ].join('\n'),
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
 }
 
 export function createStormOceanMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uRelease: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uRelease: { value: 0 }, uPhase: { value: 1 } },
     vertexShader: [
       'uniform float uTime;',
+      'uniform float uPhase;',
       'varying vec2 vUv;',
       'varying float vWave;',
       'void main() {',
       '  vUv = uv;',
       '  vec3 pos = position;',
-      '  float w1 = sin(pos.x * 0.18 + uTime * 1.4) * cos(pos.y * 0.15 - uTime * 0.9);',
-      '  float w2 = sin(pos.x * 0.42 - uTime * 2.1 + pos.y * 0.22) * 0.5;',
+      '  float spd = 1.0 + (uPhase - 1.0) * 0.45;',
+      '  float w1 = sin(pos.x * 0.16 + uTime * 1.35 * spd) * cos(pos.y * 0.14 - uTime * 0.9 * spd);',
+      '  float w2 = sin(pos.x * 0.38 - uTime * 2.1 * spd + pos.y * 0.24) * 0.55;',
       '  vWave = w1 + w2;',
-      '  pos.z += vWave * 1.15;',
+      '  pos.z += vWave * (1.15 + uPhase * 0.25);',
       '  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);',
       '}',
     ].join('\n'),
     fragmentShader: [
       'uniform float uTime;',
       'uniform float uRelease;',
+      'uniform float uPhase;',
       'varying vec2 vUv;',
       'varying float vWave;',
       'void main() {',
-      '  vec3 deepSea = vec3(0.06, 0.15, 0.22);',
-      '  vec3 midSea = vec3(0.13, 0.29, 0.37);',
-      '  vec3 foam = vec3(0.72, 0.87, 0.92);',
-      '  vec3 amberGlow = vec3(0.95, 0.66, 0.22);',
-      '  float grad = smoothstep(0.0, 1.0, vUv.y);',
-      '  vec3 col = mix(deepSea, midSea, grad);',
-      '  float crest = smoothstep(0.65, 1.25, vWave + sin(vUv.y * 18.0 - uTime * 2.4) * 0.4);',
-      '  col = mix(col, foam, crest * 0.58);',
-      '  float topBreak = smoothstep(0.76, 1.0, vUv.y);',
-      '  col += amberGlow * topBreak * (0.22 + uRelease * 0.45);',
-      '  gl_FragColor = vec4(col, 0.95);',
+      '  float spd = 1.0 + (uPhase - 1.0) * 0.45;',
+      '  vec3 deepSea = mix(vec3(0.06, 0.17, 0.24), vec3(0.08, 0.10, 0.16), (uPhase - 1.0) * 0.4);',
+      '  vec3 midSea = mix(vec3(0.14, 0.34, 0.43), vec3(0.22, 0.26, 0.34), (uPhase - 1.0) * 0.35);',
+      '  vec3 foam = vec3(0.84, 0.93, 0.96);',
+      '  vec3 causticCol = mix(vec3(0.42, 0.78, 0.84), vec3(0.95, 0.52, 0.24), (uPhase - 1.0) * 0.45);',
+      '  vec3 col = mix(deepSea, midSea, smoothstep(0.0, 0.86, vUv.y));',
+      '  float cA = sin(vUv.x * 26.0 + uTime * 1.4 * spd + sin(vUv.y * 12.0 - uTime * 1.1));',
+      '  float cB = cos(vUv.x * 19.0 - uTime * 1.8 * spd + vUv.y * 18.0);',
+      '  col += causticCol * smoothstep(0.62, 0.96, cA * cB) * 0.30;',
+      '  float crest = smoothstep(0.65, 1.25, vWave + sin(vUv.y * 16.0 - uTime * 2.5 * spd) * 0.35);',
+      '  float topFoam = smoothstep(0.78, 0.98, vUv.y);',
+      '  col = mix(col, foam, clamp(crest * 0.52 + topFoam * 0.65, 0.0, 0.92));',
+      '  float skirt = 1.0 - smoothstep(0.0, 0.16, vUv.y);',
+      '  col = mix(col, vec3(0.62, 0.74, 0.80), skirt * 0.75);',
+      '  col += vec3(0.95, 0.66, 0.22) * topFoam * (0.18 + uRelease * 0.45);',
+      '  gl_FragColor = vec4(col, smoothstep(0.0, 0.04, vUv.y) * 0.96);',
       '}',
     ].join('\n'),
     transparent: true,
@@ -97,7 +149,7 @@ export function createStormOceanMaterial(): THREE.ShaderMaterial {
   });
 }
 
-export function createSunShaftMaterial(color = 0xffd275, opacity = 0.12): THREE.ShaderMaterial {
+export function createSunShaftMaterial(color = 0xffd275, opacity = 0.08): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { uColor: { value: new THREE.Color(color) }, uOpacity: { value: opacity } },
     vertexShader: [
@@ -119,8 +171,8 @@ export function createSunShaftMaterial(color = 0xffd275, opacity = 0.12): THREE.
       'varying vec3 vNormalV;',
       'varying vec3 vViewDir;',
       'void main() {',
-      '  float edge = pow(abs(dot(vNormalV, vViewDir)), 1.6);',
-      '  float verticalFade = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.35, vUv.y);',
+      '  float edge = pow(abs(dot(vNormalV, vViewDir)), 2.2);',
+      '  float verticalFade = smoothstep(0.06, 0.36, vUv.y) * smoothstep(1.0, 0.42, vUv.y);',
       '  gl_FragColor = vec4(uColor, edge * verticalFade * uOpacity);',
       '}',
     ].join('\n'),
@@ -131,35 +183,78 @@ export function createSunShaftMaterial(color = 0xffd275, opacity = 0.12): THREE.
   });
 }
 
-export function createWindClothMaterial(color = 0xc5beb0): THREE.ShaderMaterial {
+export function createWindRibbonMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uWind: { value: 0.35 }, uColor: { value: new THREE.Color(color) } },
+    uniforms: { uTime: { value: 0 } },
     vertexShader: [
-      'uniform float uTime;',
-      'uniform float uWind;',
       'varying vec2 vUv;',
-      'varying float vShade;',
+      'varying vec3 vNormalV;',
+      'varying vec3 vViewDir;',
       'void main() {',
       '  vUv = uv;',
-      '  vec3 pos = position;',
-      '  float flex = 1.0 - uv.y;',
-      '  float wave = sin(uv.x * 5.0 + uTime * (2.6 + uWind * 3.5) + pos.y * 1.4) * (0.18 + uWind * 0.45);',
-      '  pos.z += wave * flex * flex;',
-      '  pos.x += cos(uTime * 2.1 + uv.y * 4.0) * 0.08 * flex * uWind;',
-      '  vShade = 0.78 + wave * 0.35;',
-      '  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);',
+      '  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);',
+      '  vNormalV = normalize(normalMatrix * normal);',
+      '  vViewDir = normalize(-mvPos.xyz);',
+      '  gl_Position = projectionMatrix * mvPos;',
       '}',
     ].join('\n'),
     fragmentShader: [
-      'uniform vec3 uColor;',
+      'uniform float uTime;',
       'varying vec2 vUv;',
-      'varying float vShade;',
+      'varying vec3 vNormalV;',
+      'varying vec3 vViewDir;',
       'void main() {',
-      '  float stripe = smoothstep(0.14, 0.16, vUv.y) * (1.0 - smoothstep(0.22, 0.24, vUv.y));',
-      '  vec3 col = mix(uColor, vec3(0.75, 0.45, 0.18), stripe * 0.55) * vShade;',
-      '  gl_FragColor = vec4(col, 1.0);',
+      '  float s1 = sin(vUv.x * 18.85 + vUv.y * 14.0 - uTime * 5.2);',
+      '  float s2 = sin(vUv.x * 12.56 - vUv.y * 9.0 - uTime * 3.8);',
+      '  float ribbon = smoothstep(0.55, 0.92, s1 * 0.65 + s2 * 0.35);',
+      '  float edge = 1.0 - pow(abs(dot(vNormalV, vViewDir)), 1.6);',
+      '  float vFade = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.72, vUv.y);',
+      '  vec3 col = mix(vec3(0.70, 0.90, 0.96), vec3(1.0, 0.92, 0.72), ribbon * 0.35);',
+      '  gl_FragColor = vec4(col, ribbon * (0.35 + edge * 0.65) * vFade * 0.60);',
       '}',
     ].join('\n'),
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+  });
+}
+
+export function createTelegraphMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(0xffb830) },
+      uOpacity: { value: 0 },
+      uProgress: { value: 0.5 },
+    },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: [
+      'uniform vec3 uColor;',
+      'uniform float uOpacity;',
+      'uniform float uProgress;',
+      'varying vec2 vUv;',
+      'void main() {',
+      '  float r = length(vUv - 0.5) * 2.0;',
+      '  if (r > 1.0) discard;',
+      '  float outerRing = smoothstep(0.80, 0.88, r) * (1.0 - smoothstep(0.95, 1.0, r));',
+      '  float innerFill = (1.0 - smoothstep(uProgress - 0.08, uProgress + 0.02, r)) * 0.44;',
+      '  float darkBack = (1.0 - smoothstep(0.88, 1.0, r)) * 0.48;',
+      '  vec3 col = mix(vec3(0.05, 0.08, 0.11), uColor, clamp(outerRing * 1.45 + innerFill * 1.65, 0.0, 1.0));',
+      '  float alpha = clamp(darkBack + outerRing + innerFill, 0.0, 0.95) * uOpacity;',
+      '  gl_FragColor = vec4(col, alpha);',
+      '}',
+    ].join('\n'),
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+export function createContactShadowMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying vec2 vUv; void main(){ float d = length(vUv - 0.5) * 2.0; float a = smoothstep(1.0, 0.1, d) * 0.46; gl_FragColor = vec4(0.04, 0.10, 0.14, a); }',
+    transparent: true,
+    depthWrite: false,
   });
 }

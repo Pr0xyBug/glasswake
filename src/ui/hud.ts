@@ -29,6 +29,8 @@ export class HudController {
   private quality: 'auto' | 'high' | 'mobile' = 'auto';
 
   private zoneCardTimer = 0;
+  private toastEl!: HTMLElement;
+  private toastTimer = 0;
 
   private titleEl!: HTMLElement;
   private hudTopEl!: HTMLElement;
@@ -41,7 +43,7 @@ export class HudController {
   private bossBarName!: HTMLElement;
   private bossBarPhase!: HTMLElement;
   private bossBarFill!: HTMLElement;
-  private glyphEl!: HTMLElement;
+  private glyphEl!: HTMLButtonElement;
   private dialogueEl!: HTMLElement;
   private modalHost!: HTMLElement;
   private touchControlsEl!: HTMLElement;
@@ -63,9 +65,8 @@ export class HudController {
     const portrait = document.createElement('div');
     portrait.className = 'portrait-slate';
     portrait.innerHTML =
-      '<img src="./assets/ui/hud-turn-phone.png" alt="Turn your phone sideways" />' +
-      '<h2>TURN YOUR PHONE SIDEWAYS</h2>' +
-      '<p>GLASSWAKE is built for landscape action. Rotate your device to begin your run across the Meridian Weirs.</p>';
+      '<img src="./assets/ui/hud-turn-phone.png" alt="Turn your phone sideways" loading="lazy" />' +
+      '<p>Rotate your device to landscape to begin your run across the Meridian Weirs.</p>';
     this.root.appendChild(portrait);
 
     // 2. Title Screen Overlay (Painted title-crest.webp!)
@@ -84,7 +85,7 @@ export class HudController {
       '  <div class="chain-badge" id="gw-chain" style="display:none"></div>' +
       '</div>' +
       '<div class="hud-top-right">' +
-      '  <button class="hud-icon-btn" id="gw-btn-inv" title="Inventory (Tab)" aria-label="Inventory">🎒</button>' +
+      '  <button class="hud-icon-btn" id="gw-btn-inv" title="Satchel (Tab)" aria-label="Satchel"><img src="./assets/ui/hud-satchel.png" alt="Satchel" class="hud-satchel-img" /></button>' +
       '  <button class="hud-icon-btn" id="gw-btn-opt" title="Options (Esc)" aria-label="Options">⚙</button>' +
       '</div>';
     this.root.appendChild(this.hudTopEl);
@@ -131,9 +132,15 @@ export class HudController {
     this.bossBarFill = this.bossBarWrap.querySelector('#gw-boss-fill')!;
 
     // 7. Wordless First-Need Glyph Prompt
-    this.glyphEl = document.createElement('div');
-    this.glyphEl.className = 'glyph-prompt';
+    this.glyphEl = document.createElement('button');
+    this.glyphEl.type = 'button';
+    this.glyphEl.id = 'gw-interact-btn';
+    this.glyphEl.className = 'glyph-prompt interact-glyph';
     this.glyphEl.style.display = 'none';
+    this.glyphEl.addEventListener('click', () => {
+      this.cb.onUiSound?.('ui_click');
+      this.input.triggerTouchAction('interact');
+    });
     this.root.appendChild(this.glyphEl);
 
     // 8. Dry 1-3 Line Dialogue Box
@@ -159,6 +166,11 @@ export class HudController {
     this.wireTouchControls();
 
     // 10. Modal Host
+    this.toastEl = document.createElement('div');
+    this.toastEl.className = 'hud-toast';
+    this.toastEl.style.display = 'none';
+    this.root.appendChild(this.toastEl);
+
     this.modalHost = document.createElement('div');
     this.root.appendChild(this.modalHost);
 
@@ -273,6 +285,13 @@ export class HudController {
     this.titleEl.querySelector('#gw-start')!.addEventListener('click', () => { this.cb.onUiSound?.('ui_confirm'); this.cb.onStartNewRun(); });
     this.titleEl.querySelector('#gw-title-opt')!.addEventListener('click', () => { this.cb.onUiSound?.('ui_click'); this.openOptions(); });
     this.titleEl.querySelector('#gw-title-ctrl')!.addEventListener('click', () => { this.cb.onUiSound?.('ui_click'); this.openControls(); });
+  }
+
+  public showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.style.display = 'block';
+    this.toastEl.classList.add('visible');
+    this.toastTimer = 4.2;
   }
 
   public showZoneCard(title: string, subtitle: string): void {
@@ -446,6 +465,7 @@ export class HudController {
 
   public showSeaReturnsEnding(): void {
     if (this.activeModal === 'ending') return;
+    if (this.lastState) this.lastState.endingShown = true;
     this.activeModal = 'ending';
     this.modalHost.innerHTML =
       '<div class="modal-backdrop">' +
@@ -483,6 +503,13 @@ export class HudController {
     if (this.zoneCardTimer > 0) {
       this.zoneCardTimer -= dt;
       if (this.zoneCardTimer <= 0) this.zoneCardEl.classList.remove('visible');
+    }
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) {
+        this.toastEl.classList.remove('visible');
+        this.toastEl.style.display = 'none';
+      }
     }
 
     // Painted Glass-Pip Health Meter (full / crack / empty PNGs!)
@@ -535,31 +562,53 @@ export class HudController {
       this.dialogueEl.innerHTML =
         '<div class="dialogue-speaker">' + state.activeDialogue.speaker + '</div>' +
         '<div class="dialogue-text">' + line + '</div>' +
-        '<div class="dialogue-hint">Press E or click to continue</div>';
+        '<div class="dialogue-hint">' + (showTouch || this.input.mode === 'touch' ? 'Tap to continue' : 'Press E or click to continue') + '</div>';
     } else {
       this.dialogueEl.style.display = 'none';
     }
 
+    const isTouch = showTouch || this.input.mode === 'touch';
     if (state.activeDialogue || this.activeModal !== 'none') {
       this.glyphEl.style.display = 'none';
     } else if (nearestNpc) {
       this.glyphEl.style.display = 'flex';
-      this.glyphEl.innerHTML = '<span class="glyph-key">E</span><span>' + nearestNpc.name + '</span>';
-    } else if (state.zone === 1) {
-      const isTouch = showTouch || this.input.mode === 'touch';
+      this.glyphEl.innerHTML = '<span class="glyph-key">' + (isTouch ? 'TAP' : 'E') + '</span><span>' + nearestNpc.name + '</span>';
+    } else {
       let glyphHtml = '';
-      if (!state.onboarding.moved) {
+      const nearCurtain = state.curtains.some((c) => !c.shattered && c.zone === state.zone && Math.hypot(c.x - p.x, c.z - p.z) < 7);
+      const nearWindup = state.enemies.some((e) => e.alive && e.zone === state.zone && e.telegraph !== 'none' && Math.hypot(e.x - p.x, e.z - p.z) < 12);
+      const nearEnemy = state.enemies.some((e) => e.alive && e.zone === state.zone && Math.hypot(e.x - p.x, e.z - p.z) < 10);
+
+      if (nearCurtain) {
         glyphHtml = isTouch
-          ? '<span class="glyph-key">STICK</span><span>Move</span>'
-          : '<span class="glyph-key">WASD</span><span>Move</span>';
-      } else if (!state.onboarding.surged && p.z < -8) {
+          ? '<span class="glyph-key">SURGE</span><span>Shatter Salt-Glass</span>'
+          : '<span class="glyph-key">SHIFT</span><span>Surge through Salt-Glass</span>';
+      } else if (p.hp < p.maxHp && p.resonance >= 1) {
         glyphHtml = isTouch
-          ? '<span class="glyph-key">SURGE</span><span>Burst Dash</span>'
-          : '<span class="glyph-key">SHIFT</span><span>Surge Dash</span>';
-      } else if (!state.onboarding.snapVaulted && p.z < -20) {
+          ? '<span class="glyph-key">HOLD MEND</span><span>Restore Glass Pip</span>'
+          : '<span class="glyph-key">HOLD Q</span><span>Mend Glass Pip</span>';
+      } else if (nearWindup && !state.onboarding.deflected) {
         glyphHtml = isTouch
-          ? '<span class="glyph-key">JUMP</span> + <span class="glyph-key">STRIKE</span><span>Snap-Vault off Bell</span>'
-          : '<span class="glyph-key">SPACE</span> + <span class="glyph-key">CLICK</span><span>Snap-Vault off Bell</span>';
+          ? '<span class="glyph-key">DEFLECT</span><span>Parry Gold · Dodge Red</span>'
+          : '<span class="glyph-key">RMB / K</span><span>Deflect Gold · Dodge Red</span>';
+      } else if (nearEnemy && !state.onboarding.attacked) {
+        glyphHtml = isTouch
+          ? '<span class="glyph-key">STRIKE</span><span>3-Hit Blade Combo</span>'
+          : '<span class="glyph-key">LMB / J</span><span>Strike Blade Combo</span>';
+      } else if (state.zone === 1) {
+        if (!state.onboarding.moved) {
+          glyphHtml = isTouch
+            ? '<span class="glyph-key">STICK</span><span>Move</span>'
+            : '<span class="glyph-key">WASD</span><span>Move</span>';
+        } else if (!state.onboarding.surged && p.z < -8) {
+          glyphHtml = isTouch
+            ? '<span class="glyph-key">SURGE</span><span>Burst Dash</span>'
+            : '<span class="glyph-key">SHIFT</span><span>Surge Dash</span>';
+        } else if (!state.onboarding.snapVaulted && p.z < -20) {
+          glyphHtml = isTouch
+            ? '<span class="glyph-key">JUMP</span> + <span class="glyph-key">STRIKE</span><span>Snap-Vault off Bell</span>'
+            : '<span class="glyph-key">SPACE</span> + <span class="glyph-key">CLICK</span><span>Snap-Vault off Bell</span>';
+        }
       }
       if (glyphHtml) {
         this.glyphEl.style.display = 'flex';
@@ -567,11 +616,9 @@ export class HudController {
       } else {
         this.glyphEl.style.display = 'none';
       }
-    } else {
-      this.glyphEl.style.display = 'none';
     }
 
-    if (state.flags.seaReturned && state.endingTimer > 2.2) {
+    if (state.flags.seaReturned && !state.endingShown && state.endingTimer > 2.2) {
       this.showSeaReturnsEnding();
     }
   }

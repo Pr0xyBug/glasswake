@@ -393,6 +393,9 @@ export class AudioManager {
           this.duckMusic();
           this.playSfxGroup('hit_boss_phase');
           break;
+        case 'boss_reset':
+          this.stopBossStemsOnly();
+          break;
         case 'boss_defeated':
           this.hardStopBossStemsAndPlayVictory();
           break;
@@ -403,6 +406,16 @@ export class AudioManager {
           break;
       }
     }
+  }
+
+  private stopBossStemsOnly(): void {
+    if (this.bossStems) {
+      for (const s of [this.bossStems.p1, this.bossStems.p2, this.bossStems.p3]) {
+        try { s.src.stop(); } catch { /* ignore */ }
+      }
+      this.bossStems = null;
+    }
+    this.bossStemsActive = false;
   }
 
   private fallbackTone(startFreq: number, endFreq: number, dur: number): void {
