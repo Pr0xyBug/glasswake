@@ -1,10 +1,9 @@
 {
-  "version": 1,
-  "milestone": "M1-vertical-slice",
-  "notes": "Hot-swap manifest for HomeAI Artist (/workspace/projects/glasswake-art/) and HomeAI Audio (/workspace/projects/glasswake-audio/). Null urls automatically use stylized procedural 3D rigs and Web Audio synthesis.",
+  "version": 2,
+  "milestone": "M2-art-audio-hotswap",
   "models": {
     "mara": {
-      "url": null,
+      "url": "./assets/models/characters/mara.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": [
@@ -13,9 +12,9 @@
         "Jump",
         "Fall",
         "Surge",
-        "Attack1",
-        "Attack2",
-        "Attack3",
+        "Combo1",
+        "Combo2",
+        "Combo3",
         "SnapVault",
         "Deflect",
         "Mend",
@@ -23,141 +22,324 @@
         "Reform"
       ]
     },
+    "tamsin": {
+      "url": "./assets/models/characters/tamsin.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "Idle",
+        "Talk",
+        "Wave"
+      ]
+    },
+    "bell_ringer": {
+      "url": "./assets/models/characters/bell_ringer.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": [
+        "Idle",
+        "RingBell",
+        "Wave",
+        "Interact"
+      ]
+    },
     "barnacle_hulk": {
-      "url": null,
+      "url": "./assets/models/enemies/barnacle_hulk.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": [
         "Idle",
         "Walk",
-        "GoldSweep",
-        "RedSlam",
+        "Slam",
+        "Sweep",
         "Stagger",
+        "Hurt",
         "Death"
       ]
     },
     "kite_drone": {
-      "url": null,
+      "url": "./assets/models/enemies/kite_drone.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": [
         "Hover",
+        "Glide",
         "GoldDive",
         "Stagger",
+        "Hurt",
         "Death"
       ]
     },
     "prism_sentinel": {
-      "url": null,
+      "url": "./assets/models/enemies/prism_sentinel.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": [
         "Idle",
-        "GoldBolt",
-        "RedBeam",
+        "Strafe",
+        "BoltCast",
+        "BeamSweep",
         "Stagger",
+        "Hurt",
         "Death"
       ]
     },
     "vesper_ix": {
-      "url": null,
-      "scale": 1,
-      "yOffset": 0,
-      "animations": [
-        "Dormant",
-        "Wake",
-        "Sweep",
-        "GoldFlail",
-        "RedShockwave",
-        "PhaseBreak",
-        "Defeat"
-      ]
-    },
-    "bell_ringer": {
-      "url": null,
+      "url": "./assets/models/enemies/vesper_ix.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": [
         "Idle",
-        "Ring",
-        "OfferWrench"
+        "Walk",
+        "FlailSweep",
+        "Slam",
+        "PhaseBreak",
+        "Stagger",
+        "Defeat"
       ]
     },
-    "tamsin": {
-      "url": null,
+    "beacon_brazier": {
+      "url": "./assets/models/env/beacon_brazier.glb",
       "scale": 1,
       "yOffset": 0,
-      "animations": [
-        "SitIdle",
-        "Talk"
-      ]
+      "animations": []
+    },
+    "bollard_post": {
+      "url": "./assets/models/env/bollard_post.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
     },
     "buoy_bell": {
-      "url": null,
+      "url": "./assets/models/env/buoy_bell.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": []
     },
-    "lantern": {
-      "url": null,
+    "chalk_arch": {
+      "url": "./assets/models/env/chalk_arch.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": []
     },
-    "amphora": {
-      "url": null,
+    "chalk_pier_segment": {
+      "url": "./assets/models/env/chalk_pier_segment.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": []
     },
-    "beacon": {
-      "url": null,
+    "dry_skiff": {
+      "url": "./assets/models/env/dry_skiff.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": []
     },
-    "sluice_pin": {
-      "url": null,
+    "hurricane_lantern": {
+      "url": "./assets/models/env/hurricane_lantern.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "prism_tower": {
+      "url": "./assets/models/env/prism_tower.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "salt_glass_amphora": {
+      "url": "./assets/models/env/salt_glass_amphora.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "salt_glass_curtain": {
+      "url": "./assets/models/env/salt_glass_curtain.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "sluice_gate": {
+      "url": "./assets/models/env/sluice_gate.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "tide_gauge": {
+      "url": "./assets/models/env/tide_gauge.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "verdigris_bridge": {
+      "url": "./assets/models/env/verdigris_bridge.glb",
+      "scale": 1,
+      "yOffset": 0,
+      "animations": []
+    },
+    "wind_sail_banner": {
+      "url": "./assets/models/env/wind_sail_banner.glb",
       "scale": 1,
       "yOffset": 0,
       "animations": []
     }
   },
   "ui": {
-    "title_crest": null,
-    "glass_pip": null,
-    "resonance_arc": null
+    "cover": "./assets/ui/glasswake-cover.jpg",
+    "title_crest": "./assets/ui/title-crest.webp",
+    "title_crest_png": "./assets/ui/title-crest.png",
+    "glass_pip_full": "./assets/ui/hud-glass-pip-full.png",
+    "glass_pip_crack": "./assets/ui/hud-glass-pip-crack.png",
+    "glass_pip_empty": "./assets/ui/hud-glass-pip-empty.png",
+    "resonance_arc": "./assets/ui/hud-resonance-arc.png",
+    "resonance_pip_full": "./assets/ui/hud-resonance-pip-full.png",
+    "resonance_pip_empty": "./assets/ui/hud-resonance-pip-empty.png",
+    "ability_vault": "./assets/ui/hud-ability-vault.png",
+    "ability_surge": "./assets/ui/hud-ability-surge.png",
+    "ability_deflect": "./assets/ui/hud-ability-deflect.png",
+    "ability_mend": "./assets/ui/hud-ability-mend.png",
+    "turn_phone": "./assets/ui/hud-turn-phone.png"
   },
   "audio": {
     "music": {
-      "zone1_motif": null,
-      "zone2_bed": null,
-      "boss_stem_1": null,
-      "boss_stem_2": null,
-      "boss_stem_3": null
+      "title": "./assets/audio/music/mus_title.ogg",
+      "zone1_vista": "./assets/audio/music/mus_zone1_vista.ogg",
+      "zone2_aqueduct": "./assets/audio/music/mus_zone2_aqueduct.ogg",
+      "boss_p1": "./assets/audio/music/mus_boss_p1.ogg",
+      "boss_p2": "./assets/audio/music/mus_boss_p2.ogg",
+      "boss_p3": "./assets/audio/music/mus_boss_p3.ogg",
+      "boss_victory": "./assets/audio/music/mus_boss_victory.ogg"
     },
     "ambience": {
-      "coastal_wind": null,
-      "creaking_timber": null,
-      "aqueduct_hum": null,
-      "storm_ocean": null
+      "wind_coastal": "./assets/audio/ambience/amb_wind_coastal.ogg",
+      "pier_creak": "./assets/audio/ambience/amb_pier_creak.ogg",
+      "buoy_bells": "./assets/audio/ambience/amb_buoy_bells.ogg",
+      "salt_basin": "./assets/audio/ambience/amb_salt_basin.ogg"
     },
     "sfx": {
-      "blade_1": null,
-      "blade_2": null,
-      "blade_3": null,
-      "surge": null,
-      "snap_vault": null,
-      "deflect_bell": null,
-      "hit_thud": null,
-      "kill_shatter": null,
-      "bell_clang": null,
-      "amphora_break": null,
-      "beacon_light": null,
-      "mend_chime": null,
-      "hurt": null,
-      "boss_phase": null,
-      "boss_defeat": null
+      "blade_whoosh": [
+        "./assets/audio/sfx/sfx_blade_whoosh_01.ogg",
+        "./assets/audio/sfx/sfx_blade_whoosh_02.ogg",
+        "./assets/audio/sfx/sfx_blade_whoosh_03.ogg"
+      ],
+      "surge_dash": [
+        "./assets/audio/sfx/sfx_surge_dash_01.ogg",
+        "./assets/audio/sfx/sfx_surge_dash_02.ogg"
+      ],
+      "snapvault": [
+        "./assets/audio/sfx/sfx_snapvault_01.ogg",
+        "./assets/audio/sfx/sfx_snapvault_02.ogg",
+        "./assets/audio/sfx/sfx_snapvault_03.ogg",
+        "./assets/audio/sfx/sfx_snapvault_04.ogg",
+        "./assets/audio/sfx/sfx_snapvault_05.ogg",
+        "./assets/audio/sfx/sfx_snapvault_06.ogg",
+        "./assets/audio/sfx/sfx_snapvault_07.ogg",
+        "./assets/audio/sfx/sfx_snapvault_08.ogg"
+      ],
+      "deflect_gold": [
+        "./assets/audio/sfx/sfx_deflect_gold_01.ogg",
+        "./assets/audio/sfx/sfx_deflect_gold_02.ogg"
+      ],
+      "hit_light": [
+        "./assets/audio/sfx/sfx_hit_light_01.ogg",
+        "./assets/audio/sfx/sfx_hit_light_02.ogg"
+      ],
+      "hit_heavy": [
+        "./assets/audio/sfx/sfx_hit_heavy_01.ogg",
+        "./assets/audio/sfx/sfx_hit_heavy_02.ogg"
+      ],
+      "hit_kill": [
+        "./assets/audio/sfx/sfx_hit_kill_01.ogg",
+        "./assets/audio/sfx/sfx_hit_kill_02.ogg"
+      ],
+      "hit_boss_phase": [
+        "./assets/audio/sfx/sfx_hit_boss_phase.ogg"
+      ],
+      "buoy_bell_strike": [
+        "./assets/audio/sfx/sfx_buoy_bell_strike_01.ogg",
+        "./assets/audio/sfx/sfx_buoy_bell_strike_02.ogg",
+        "./assets/audio/sfx/sfx_buoy_bell_strike_03.ogg"
+      ],
+      "amphora_shatter": [
+        "./assets/audio/sfx/sfx_amphora_shatter_01.ogg",
+        "./assets/audio/sfx/sfx_amphora_shatter_02.ogg",
+        "./assets/audio/sfx/sfx_amphora_shatter_03.ogg"
+      ],
+      "beacon_ignite": [
+        "./assets/audio/sfx/sfx_beacon_ignite.ogg"
+      ],
+      "boss_wake": [
+        "./assets/audio/sfx/sfx_boss_wake.ogg"
+      ],
+      "jump": [
+        "./assets/audio/sfx/sfx_jump.ogg"
+      ],
+      "land_light": [
+        "./assets/audio/sfx/sfx_land_light.ogg"
+      ],
+      "land_heavy": [
+        "./assets/audio/sfx/sfx_land_heavy.ogg"
+      ],
+      "mend_charge": [
+        "./assets/audio/sfx/sfx_mend_charge.ogg"
+      ],
+      "mend_complete": [
+        "./assets/audio/sfx/sfx_mend_complete.ogg"
+      ],
+      "player_hurt": [
+        "./assets/audio/sfx/sfx_player_hurt_01.ogg",
+        "./assets/audio/sfx/sfx_player_hurt_02.ogg"
+      ],
+      "shatter_death": [
+        "./assets/audio/sfx/sfx_shatter_death.ogg"
+      ],
+      "reform": [
+        "./assets/audio/sfx/sfx_reform.ogg"
+      ],
+      "tell_gold": [
+        "./assets/audio/sfx/sfx_tell_gold.ogg"
+      ],
+      "tell_red": [
+        "./assets/audio/sfx/sfx_tell_red.ogg"
+      ],
+      "step_timber": [
+        "./assets/audio/sfx/sfx_step_timber_01.ogg",
+        "./assets/audio/sfx/sfx_step_timber_02.ogg",
+        "./assets/audio/sfx/sfx_step_timber_03.ogg",
+        "./assets/audio/sfx/sfx_step_timber_04.ogg"
+      ],
+      "step_copper": [
+        "./assets/audio/sfx/sfx_step_copper_01.ogg",
+        "./assets/audio/sfx/sfx_step_copper_02.ogg",
+        "./assets/audio/sfx/sfx_step_copper_03.ogg",
+        "./assets/audio/sfx/sfx_step_copper_04.ogg"
+      ],
+      "step_glass": [
+        "./assets/audio/sfx/sfx_step_glass_01.ogg",
+        "./assets/audio/sfx/sfx_step_glass_02.ogg",
+        "./assets/audio/sfx/sfx_step_glass_03.ogg",
+        "./assets/audio/sfx/sfx_step_glass_04.ogg"
+      ],
+      "step_salt": [
+        "./assets/audio/sfx/sfx_step_salt_01.ogg",
+        "./assets/audio/sfx/sfx_step_salt_02.ogg",
+        "./assets/audio/sfx/sfx_step_salt_03.ogg",
+        "./assets/audio/sfx/sfx_step_salt_04.ogg"
+      ],
+      "ui_click": [
+        "./assets/audio/sfx/sfx_ui_click.ogg"
+      ],
+      "ui_hover": [
+        "./assets/audio/sfx/sfx_ui_hover.ogg"
+      ],
+      "ui_confirm": [
+        "./assets/audio/sfx/sfx_ui_confirm.ogg"
+      ],
+      "ui_back": [
+        "./assets/audio/sfx/sfx_ui_back.ogg"
+      ],
+      "ui_pause": [
+        "./assets/audio/sfx/sfx_ui_pause.ogg"
+      ]
     }
   }
 }

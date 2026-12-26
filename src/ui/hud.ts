@@ -11,6 +11,7 @@ export interface HudCallbacks {
   onQualityChange: (q: 'auto' | 'high' | 'mobile') => void;
   onAdvanceDialogue: () => void;
   onPauseChanged: (paused: boolean) => void;
+  onUiSound?: (kind: 'ui_click' | 'ui_confirm' | 'ui_back') => void;
 }
 
 export class HudController {
@@ -28,15 +29,13 @@ export class HudController {
   private quality: 'auto' | 'high' | 'mobile' = 'auto';
 
   private zoneCardTimer = 0;
-  private zoneCardTitle = '';
-  private zoneCardSub = '';
 
-  // Cached DOM refs for fast per-frame HUD updates
   private titleEl!: HTMLElement;
   private hudTopEl!: HTMLElement;
   private pipsEl!: HTMLElement;
   private resEl!: HTMLElement;
   private chainEl!: HTMLElement;
+  private desktopAbilitiesEl!: HTMLElement;
   private zoneCardEl!: HTMLElement;
   private bossBarWrap!: HTMLElement;
   private bossBarName!: HTMLElement;
@@ -46,6 +45,7 @@ export class HudController {
   private dialogueEl!: HTMLElement;
   private modalHost!: HTMLElement;
   private touchControlsEl!: HTMLElement;
+  private lastState: SimState | null = null;
 
   constructor(
     root: HTMLElement,
@@ -59,28 +59,28 @@ export class HudController {
   private buildStaticDom(): void {
     this.root.innerHTML = '';
 
-    // 1. Portrait Turn-Phone Slate (Mobile Portrait 390x844)
+    // 1. Mobile Portrait Turn-Phone Slate (Painted hud-turn-phone.png!)
     const portrait = document.createElement('div');
     portrait.className = 'portrait-slate';
     portrait.innerHTML =
-      '<div class="slate-icon"></div>' +
+      '<img src="./assets/ui/hud-turn-phone.png" alt="Turn your phone sideways" />' +
       '<h2>TURN YOUR PHONE SIDEWAYS</h2>' +
       '<p>GLASSWAKE is built for landscape action. Rotate your device to begin your run across the Meridian Weirs.</p>';
     this.root.appendChild(portrait);
 
-    // 2. Title Screen Overlay
+    // 2. Title Screen Overlay (Painted title-crest.webp!)
     this.titleEl = document.createElement('div');
     this.titleEl.className = 'title-overlay';
     this.root.appendChild(this.titleEl);
 
-    // 3. Minimal Gameplay Top HUD (NO bare Title button!)
+    // 3. Minimal Painted Gameplay Top HUD (NO bare Title button!)
     this.hudTopEl = document.createElement('div');
     this.hudTopEl.className = 'hud-top';
     this.hudTopEl.style.display = 'none';
     this.hudTopEl.innerHTML =
       '<div class="vitals-panel">' +
       '  <div class="pip-row" id="gw-pips"></div>' +
-      '  <div class="resonance-row" id="gw-res"></div>' +
+      '  <div class="resonance-wrap" id="gw-res"></div>' +
       '  <div class="chain-badge" id="gw-chain" style="display:none"></div>' +
       '</div>' +
       '<div class="hud-top-right">' +
@@ -93,15 +93,32 @@ export class HudController {
     this.resEl = this.hudTopEl.querySelector('#gw-res')!;
     this.chainEl = this.hudTopEl.querySelector('#gw-chain')!;
 
-    this.hudTopEl.querySelector('#gw-btn-inv')!.addEventListener('click', () => this.toggleInventory());
-    this.hudTopEl.querySelector('#gw-btn-opt')!.addEventListener('click', () => this.openOptions());
+    this.hudTopEl.querySelector('#gw-btn-inv')!.addEventListener('click', () => {
+      this.cb.onUiSound?.('ui_click');
+      this.toggleInventory();
+    });
+    this.hudTopEl.querySelector('#gw-btn-opt')!.addEventListener('click', () => {
+      this.cb.onUiSound?.('ui_click');
+      this.openOptions();
+    });
 
-    // 4. Zone Title Card
+    // 4. Desktop Painted Ability Medallions (bottom-right)
+    this.desktopAbilitiesEl = document.createElement('div');
+    this.desktopAbilitiesEl.className = 'desktop-abilities';
+    this.desktopAbilitiesEl.style.display = 'none';
+    this.desktopAbilitiesEl.innerHTML =
+      '<div class="ability-medallion" id="ab-vault" title="Snap-Vault"><img src="./assets/ui/hud-ability-vault.png" alt="Vault" /><span class="ab-key">LMB</span></div>' +
+      '<div class="ability-medallion" id="ab-surge" title="Surge Dash"><img src="./assets/ui/hud-ability-surge.png" alt="Surge" /><span class="ab-key">SHF</span></div>' +
+      '<div class="ability-medallion" id="ab-deflect" title="Perfect Deflect"><img src="./assets/ui/hud-ability-deflect.png" alt="Deflect" /><span class="ab-key">RMB</span></div>' +
+      '<div class="ability-medallion" id="ab-mend" title="Mend (Hold)"><img src="./assets/ui/hud-ability-mend.png" alt="Mend" /><span class="ab-key">Q</span></div>';
+    this.root.appendChild(this.desktopAbilitiesEl);
+
+    // 5. Zone Title Card
     this.zoneCardEl = document.createElement('div');
     this.zoneCardEl.className = 'zone-card';
     this.root.appendChild(this.zoneCardEl);
 
-    // 5. Boss Health Bar
+    // 6. Boss Health Bar
     this.bossBarWrap = document.createElement('div');
     this.bossBarWrap.className = 'boss-bar-wrap';
     this.bossBarWrap.style.display = 'none';
@@ -113,35 +130,35 @@ export class HudController {
     this.bossBarPhase = this.bossBarWrap.querySelector('#gw-boss-phase')!;
     this.bossBarFill = this.bossBarWrap.querySelector('#gw-boss-fill')!;
 
-    // 6. Wordless First-Need Glyph Prompt
+    // 7. Wordless First-Need Glyph Prompt
     this.glyphEl = document.createElement('div');
     this.glyphEl.className = 'glyph-prompt';
     this.glyphEl.style.display = 'none';
     this.root.appendChild(this.glyphEl);
 
-    // 7. Dry 1-3 Line Dialogue Box
+    // 8. Dry 1-3 Line Dialogue Box
     this.dialogueEl = document.createElement('div');
     this.dialogueEl.className = 'dialogue-box';
     this.dialogueEl.style.display = 'none';
     this.dialogueEl.addEventListener('click', () => this.cb.onAdvanceDialogue());
     this.root.appendChild(this.dialogueEl);
 
-    // 8. Mobile Landscape Touch Controls
+    // 9. Mobile Landscape Touch Controls (Painted Ability Medallions!)
     this.touchControlsEl = document.createElement('div');
     this.touchControlsEl.className = 'touch-controls';
     this.touchControlsEl.innerHTML =
       '<div class="touch-stick-zone" id="gw-stick"><div class="touch-stick-knob" id="gw-knob"></div></div>' +
       '<div class="touch-arc">' +
-      '  <button class="touch-btn tb-attack" id="tb-attack">STRIKE</button>' +
-      '  <button class="touch-btn tb-jump" id="tb-jump">JUMP</button>' +
-      '  <button class="touch-btn tb-surge" id="tb-surge">SURGE</button>' +
-      '  <button class="touch-btn tb-deflect" id="tb-deflect">PARRY</button>' +
-      '  <button class="touch-btn tb-mend" id="tb-mend">MEND</button>' +
+      '  <button class="touch-btn tb-attack" id="tb-attack"><img src="./assets/ui/hud-ability-vault.png" alt="Strike" /><span>STRIKE</span></button>' +
+      '  <button class="touch-btn tb-jump" id="tb-jump"><span>JUMP</span></button>' +
+      '  <button class="touch-btn tb-surge" id="tb-surge"><img src="./assets/ui/hud-ability-surge.png" alt="Surge" /></button>' +
+      '  <button class="touch-btn tb-deflect" id="tb-deflect"><img src="./assets/ui/hud-ability-deflect.png" alt="Parry" /></button>' +
+      '  <button class="touch-btn tb-mend" id="tb-mend"><img src="./assets/ui/hud-ability-mend.png" alt="Mend" /></button>' +
       '</div>';
     this.root.appendChild(this.touchControlsEl);
     this.wireTouchControls();
 
-    // 9. Modal Host
+    // 10. Modal Host
     this.modalHost = document.createElement('div');
     this.root.appendChild(this.modalHost);
 
@@ -222,6 +239,8 @@ export class HudController {
     this.modalHost.innerHTML = '';
     this.titleEl.style.display = isTitle ? 'flex' : 'none';
     this.hudTopEl.style.display = isTitle ? 'none' : 'flex';
+    const isMobileNow = window.innerWidth <= 920;
+    this.desktopAbilitiesEl.style.display = isTitle || isMobileNow ? 'none' : 'flex';
     if (isTitle) {
       this.bossBarWrap.style.display = 'none';
       this.glyphEl.style.display = 'none';
@@ -235,9 +254,10 @@ export class HudController {
   private renderTitleScreen(): void {
     this.titleEl.innerHTML =
       '<div class="title-brand">' +
-      '  <div class="title-eyebrow">The Meridian Weirs</div>' +
-      '  <h1 class="title-crest">GLASSWAKE</h1>' +
-      '  <div class="title-rule"></div>' +
+      '  <picture>' +
+      '    <source srcset="./assets/ui/title-crest.webp" type="image/webp" />' +
+      '    <img class="title-crest-img" src="./assets/ui/title-crest.png" alt="GLASSWAKE" />' +
+      '  </picture>' +
       '  <p class="title-hook">Sprint, snap-vault, and parry across the tilted brass piers and glass aqueducts of a drained salt-sea observatory.</p>' +
       '  <div class="title-actions">' +
       (this.hasSave ? '    <button class="btn btn-primary" id="gw-continue">Continue Run</button>' : '') +
@@ -249,15 +269,13 @@ export class HudController {
       '<div class="title-footer">WASD + Mouse · Gamepad · Mobile Landscape Touch</div>';
 
     const cont = this.titleEl.querySelector('#gw-continue');
-    if (cont) cont.addEventListener('click', () => this.cb.onContinueRun());
-    this.titleEl.querySelector('#gw-start')!.addEventListener('click', () => this.cb.onStartNewRun());
-    this.titleEl.querySelector('#gw-title-opt')!.addEventListener('click', () => this.openOptions());
-    this.titleEl.querySelector('#gw-title-ctrl')!.addEventListener('click', () => this.openControls());
+    if (cont) cont.addEventListener('click', () => { this.cb.onUiSound?.('ui_confirm'); this.cb.onContinueRun(); });
+    this.titleEl.querySelector('#gw-start')!.addEventListener('click', () => { this.cb.onUiSound?.('ui_confirm'); this.cb.onStartNewRun(); });
+    this.titleEl.querySelector('#gw-title-opt')!.addEventListener('click', () => { this.cb.onUiSound?.('ui_click'); this.openOptions(); });
+    this.titleEl.querySelector('#gw-title-ctrl')!.addEventListener('click', () => { this.cb.onUiSound?.('ui_click'); this.openControls(); });
   }
 
   public showZoneCard(title: string, subtitle: string): void {
-    this.zoneCardTitle = title;
-    this.zoneCardSub = subtitle;
     this.zoneCardTimer = 3.2;
     this.zoneCardEl.innerHTML = '<h2>' + title + '</h2><p>' + subtitle + '</p>';
     this.zoneCardEl.classList.add('visible');
@@ -272,11 +290,8 @@ export class HudController {
       if (this.activeModal !== 'none') this.closeModal();
       return;
     }
-    if (this.activeModal === 'options') {
-      this.closeModal();
-    } else {
-      this.openOptions();
-    }
+    if (this.activeModal === 'options') this.closeModal();
+    else this.openOptions();
   }
 
   public toggleInventory(state?: SimState): void {
@@ -289,8 +304,6 @@ export class HudController {
       this.cb.onPauseChanged(true);
     }
   }
-
-  private lastState: SimState | null = null;
 
   public openOptions(): void {
     this.activeModal = 'options';
@@ -316,7 +329,7 @@ export class HudController {
       '    <div class="modal-actions"><button class="btn btn-primary" id="gw-close-modal">Close</button></div>' +
       '  </div>' +
       '</div>';
-    this.modalHost.querySelector('#gw-close-modal')!.addEventListener('click', () => this.closeModal());
+    this.modalHost.querySelector('#gw-close-modal')!.addEventListener('click', () => { this.cb.onUiSound?.('ui_back'); this.closeModal(); });
   }
 
   private renderOptionsModal(): void {
@@ -381,11 +394,12 @@ export class HudController {
     });
 
     const closeBtn = this.modalHost.querySelector('#gw-close-modal');
-    if (closeBtn) closeBtn.addEventListener('click', () => this.closeModal());
+    if (closeBtn) closeBtn.addEventListener('click', () => { this.cb.onUiSound?.('ui_back'); this.closeModal(); });
 
     const askRet = this.modalHost.querySelector('#gw-ask-ret');
     if (askRet) {
       askRet.addEventListener('click', () => {
+        this.cb.onUiSound?.('ui_click');
         this.confirmingReturn = true;
         this.renderOptionsModal();
       });
@@ -393,6 +407,7 @@ export class HudController {
     const cancelRet = this.modalHost.querySelector('#gw-cancel-ret');
     if (cancelRet) {
       cancelRet.addEventListener('click', () => {
+        this.cb.onUiSound?.('ui_back');
         this.confirmingReturn = false;
         this.renderOptionsModal();
       });
@@ -400,6 +415,7 @@ export class HudController {
     const confirmRet = this.modalHost.querySelector('#gw-confirm-ret');
     if (confirmRet) {
       confirmRet.addEventListener('click', () => {
+        this.cb.onUiSound?.('ui_confirm');
         this.confirmingReturn = false;
         this.closeModal();
         this.cb.onReturnToTitle();
@@ -414,10 +430,7 @@ export class HudController {
       collected.length === 0
         ? '<p style="font-size:13px;color:var(--ink-muted)">No items recovered yet. Explore the Dry Slipway and Aqueduct.</p>'
         : collected
-            .map(
-              (item) =>
-                '<div class="lore-item-card"><h4>' + item.name + '</h4><p>' + item.description + '</p></div>',
-            )
+            .map((item) => '<div class="lore-item-card"><h4>' + item.name + '</h4><p>' + item.description + '</p></div>')
             .join('');
 
     this.modalHost.innerHTML =
@@ -428,7 +441,7 @@ export class HudController {
       '    <div class="modal-actions"><button class="btn btn-primary" id="gw-close-modal">Close</button></div>' +
       '  </div>' +
       '</div>';
-    this.modalHost.querySelector('#gw-close-modal')!.addEventListener('click', () => this.closeModal());
+    this.modalHost.querySelector('#gw-close-modal')!.addEventListener('click', () => { this.cb.onUiSound?.('ui_back'); this.closeModal(); });
   }
 
   public showSeaReturnsEnding(): void {
@@ -463,34 +476,43 @@ export class HudController {
     this.lastState = state;
     if (this.isTitle) return;
 
-    // Show touch controls on narrow/touch landscape viewports
     const showTouch = window.innerWidth <= 920 && window.innerWidth > window.innerHeight;
     this.touchControlsEl.classList.toggle('active', showTouch && this.activeModal === 'none');
+    this.desktopAbilitiesEl.style.display = showTouch ? 'none' : 'flex';
 
-    // Zone title card timer
     if (this.zoneCardTimer > 0) {
       this.zoneCardTimer -= dt;
-      if (this.zoneCardTimer <= 0) {
-        this.zoneCardEl.classList.remove('visible');
-      }
+      if (this.zoneCardTimer <= 0) this.zoneCardEl.classList.remove('visible');
     }
 
-    // Glass-Pip Health Meter (5 pips)
+    // Painted Glass-Pip Health Meter (full / crack / empty PNGs!)
     const p = state.player;
     let pipsHtml = '';
     for (let i = 0; i < p.maxHp; i++) {
-      pipsHtml += '<div class="glass-pip ' + (i < p.hp ? 'filled' : '') + '"></div>';
+      const src =
+        i < p.hp
+          ? p.hurtFlash > 0 && i === p.hp - 1
+            ? './assets/ui/hud-glass-pip-crack.png'
+            : './assets/ui/hud-glass-pip-full.png'
+          : './assets/ui/hud-glass-pip-empty.png';
+      pipsHtml += '<img class="glass-pip-img" src="' + src + '" alt="Health" />';
     }
     this.pipsEl.innerHTML = pipsHtml;
 
-    // 9-Segment Resonance Arc
-    let resHtml = '';
+    // Painted 9-Segment Resonance Arc
+    let resHtml = '<img class="res-arc-icon" src="./assets/ui/hud-resonance-arc.png" alt="Resonance" />';
     for (let i = 0; i < p.maxResonance; i++) {
-      resHtml += '<div class="res-seg ' + (i < p.resonance ? 'filled' : '') + '"></div>';
+      const src = i < p.resonance ? './assets/ui/hud-resonance-pip-full.png' : './assets/ui/hud-resonance-pip-empty.png';
+      resHtml += '<img class="res-pip-img" src="' + src + '" alt="" />';
     }
     this.resEl.innerHTML = resHtml;
 
-    // Air-Chain Badge
+    // Desktop ability cooldown highlights
+    const abSurge = this.desktopAbilitiesEl.querySelector('#ab-surge');
+    if (abSurge) abSurge.classList.toggle('cooldown', !p.surgeAvailable);
+    const abMend = this.desktopAbilitiesEl.querySelector('#ab-mend');
+    if (abMend) abMend.classList.toggle('cooldown', p.resonance < 3 || p.hp >= p.maxHp);
+
     if (p.airChainCount > 0) {
       this.chainEl.style.display = 'block';
       this.chainEl.textContent = 'AIR CHAIN ×' + p.airChainCount;
@@ -498,7 +520,6 @@ export class HudController {
       this.chainEl.style.display = 'none';
     }
 
-    // Boss Health Bar (only when Vesper-IX wakes)
     if (state.boss.active && !state.boss.defeated) {
       this.bossBarWrap.style.display = 'block';
       this.bossBarName.textContent = state.boss.name;
@@ -508,7 +529,6 @@ export class HudController {
       this.bossBarWrap.style.display = 'none';
     }
 
-    // Anchored Dialogue Box
     if (state.activeDialogue) {
       const line = state.activeDialogue.lines[state.activeDialogue.index] ?? '';
       this.dialogueEl.style.display = 'block';
@@ -520,15 +540,14 @@ export class HudController {
       this.dialogueEl.style.display = 'none';
     }
 
-    // Wordless / Minimal First-Need Control Glyph (Zone 1 onboarding + NPC talk prompt)
     if (state.activeDialogue || this.activeModal !== 'none') {
       this.glyphEl.style.display = 'none';
     } else if (nearestNpc) {
       this.glyphEl.style.display = 'flex';
       this.glyphEl.innerHTML = '<span class="glyph-key">E</span><span>' + nearestNpc.name + '</span>';
     } else if (state.zone === 1) {
-      let glyphHtml = '';
       const isTouch = showTouch || this.input.mode === 'touch';
+      let glyphHtml = '';
       if (!state.onboarding.moved) {
         glyphHtml = isTouch
           ? '<span class="glyph-key">STICK</span><span>Move</span>'
@@ -552,7 +571,6 @@ export class HudController {
       this.glyphEl.style.display = 'none';
     }
 
-    // Sea Returns ending beat after boss defeat
     if (state.flags.seaReturned && state.endingTimer > 2.2) {
       this.showSeaReturnsEnding();
     }

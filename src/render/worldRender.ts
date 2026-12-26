@@ -1,52 +1,49 @@
 import * as THREE from 'three';
-import type { SimState } from '../sim/types';
+import type { SimState, ZoneId } from '../sim/types';
 import { getBellWorldPos } from '../sim/world';
+import type { AssetRegistry } from './assets';
 import {
   createPainterlyMaterial,
   createStormOceanMaterial,
   createSunShaftMaterial,
-  createWindClothMaterial,
 } from './shader';
 
 export class WorldRenderer {
   public readonly group = new THREE.Group();
+  private zoneGroups: Record<ZoneId, THREE.Group> = {
+    1: new THREE.Group(),
+    2: new THREE.Group(),
+    3: new THREE.Group(),
+  };
 
   private stormOceanMat: THREE.ShaderMaterial;
   private stormOceanMesh: THREE.Mesh;
-  private clothMat: THREE.ShaderMaterial;
+  private windUniforms = { uTime: { value: 0 }, uWind: { value: 0.35 } };
 
-  private bellMeshes = new Map<string, { bell: THREE.Group; chain: THREE.Mesh; light?: THREE.PointLight }>();
-  private amphoraInst!: THREE.InstancedMesh;
-  private ampDummy = new THREE.Object3D();
-  private ampZero = new THREE.Matrix4().makeScale(0, 0, 0);
-  private curtainMeshes = new Map<string, THREE.Mesh>();
-  private beaconMeshes = new Map<string, { flame: THREE.Mesh; light: THREE.PointLight }>();
+  private bellMeshes = new Map<string, { pivot: THREE.Group; light?: THREE.PointLight; zone: ZoneId }>();
+  private lanternPivots: { pivot: THREE.Group; phase: number; light?: THREE.PointLight; zone: ZoneId }[] = [];
+  private amphoraMeshes = new Map<string, THREE.Object3D>();
+  private curtainMeshes = new Map<string, THREE.Object3D>();
+  private beaconMeshes = new Map<string, { flame: THREE.Object3D | null; light: THREE.PointLight }>();
   private loreMeshes = new Map<string, THREE.Mesh>();
-  private sluicePins: THREE.Mesh[] = [];
+  private sluicePins: THREE.Object3D[] = [];
   private updraftRibbons: THREE.Mesh[] = [];
 
-  constructor(state: SimState, isMobile: boolean) {
-    // 70 / 20 / 10 Palette materials
-    const timberMat = createPainterlyMaterial({ color: 0x4b3b2f, rimColor: 0x7193a4, rimStrength: 0.28, roughness: 0.85 });
-    const saltMat = createPainterlyMaterial({ color: 0x627c89, rimColor: 0x9bb8c7, rimStrength: 0.22, roughness: 0.92 });
-    const copperMat = createPainterlyMaterial({ color: 0x2f4d47, rimColor: 0x7193a4, rimStrength: 0.36, metalness: 0.38, roughness: 0.55 });
-    const glassFloorMat = createPainterlyMaterial({ color: 0x2d4a5a, rimColor: 0xffd275, rimStrength: 0.32, metalness: 0.22, roughness: 0.26 });
-    const chalkMat = createPainterlyMaterial({ color: 0x7a95a3, rimColor: 0xb6ccd6, rimStrength: 0.30, roughness: 0.82 });
-    const brassMat = createPainterlyMaterial({ color: 0xc9923b, rimColor: 0xffd275, rimStrength: 0.45, metalness: 0.65, roughness: 0.32 });
+  constructor(state: SimState, assets: AssetRegistry, private isMobile: boolean) {
+    this.group.add(this.zoneGroups[1], this.zoneGroups[2], this.zoneGroups[3]);
+
+    const timberMat = createPainterlyMaterial({ color: 0x4b3b2f, rimColor: 0x7193a4, rimStrength: 0.25, roughness: 0.85 });
+    const saltMat = createPainterlyMaterial({ color: 0x627c89, rimColor: 0x9bb8c7, rimStrength: 0.2, roughness: 0.92 });
+    const copperMat = createPainterlyMaterial({ color: 0x2f4d47, rimColor: 0x7193a4, rimStrength: 0.34, metalness: 0.38, roughness: 0.55 });
+    const glassFloorMat = createPainterlyMaterial({ color: 0x2d4a5a, rimColor: 0xffd275, rimStrength: 0.3, metalness: 0.22, roughness: 0.26 });
     const lanternGlowMat = new THREE.MeshStandardMaterial({
       color: 0xffd275,
       emissive: new THREE.Color(0xf4a836),
-      emissiveIntensity: 2.0, // > 1.0 selective bloom!
+      emissiveIntensity: 2.0,
     });
+    const surfaceMat = { timber: timberMat, salt: saltMat, copper: copperMat, glass: glassFloorMat };
 
-    const surfaceMat = {
-      timber: timberMat,
-      salt: saltMat,
-      copper: copperMat,
-      glass: glassFloorMat,
-    };
-
-    // 1. Platforms (14 meshes total — low draw-call!)
+    // 1. Platforms (collision-matched base decks)
     for (const plat of state.platforms) {
       const w = plat.maxX - plat.minX;
       const h = plat.maxY - plat.minY;
@@ -54,171 +51,147 @@ export class WorldRenderer {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), surfaceMat[plat.surface]);
       mesh.position.set((plat.minX + plat.maxX) * 0.5, (plat.minY + plat.maxY) * 0.5, (plat.minZ + plat.maxZ) * 0.5);
       mesh.receiveShadow = true;
-      mesh.castShadow = !isMobile;
-      this.group.add(mesh);
+      this.zoneGroups[plat.zone].add(mesh);
     }
 
-    // 2. Instanced Architectural Kit (chalk arches, pier pilings, aqueduct columns) -> 2 draw calls total!
-    const dummy = new THREE.Object3D();
-    const pillarPositions: [number, number, number, number, number][] = [];
-    // Zone 1 tilted boatyard arches & pilings
-    for (let z = 2; z >= -52; z -= 9) {
-      pillarPositions.push([-8.5, 2.5, z, 0.9, 10]);
-      pillarPositions.push([8.5, 2.5, z, 0.9, 10]);
-    }
-    // Zone 2 prism aqueduct columns
-    for (let z = -60; z >= -132; z -= 10) {
-      pillarPositions.push([-9.5, 5.5, z, 1.2, 14]);
-      pillarPositions.push([9.5, 5.5, z, 1.2, 14]);
-    }
-    // Zone 3 rotunda perimeter colonnade
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2 + Math.PI / 12;
-      // Keep north/south rotunda sightlines open
-      if (Math.abs(Math.cos(a)) < 0.35 && Math.sin(a) > 0.5) continue;
-      pillarPositions.push([Math.cos(a) * 19.5, 7.5, -166 + Math.sin(a) * 19.5, 1.35, 16]);
-    }
+    // 2. Modular 3D Environment GLBs — placed cleanly per zone for rich silhouette AND tight draw-call budget!
+    const addEnv = (zone: ZoneId, key: string, x: number, y: number, z: number, ry = 0, scale = 1, isWind = false) => {
+      const obj = assets.cloneStatic(key, {
+        isMobile: this.isMobile,
+        windUniforms: isWind ? this.windUniforms : undefined,
+      });
+      if (!obj) return null;
+      obj.position.set(x, y, z);
+      obj.rotation.y = ry;
+      obj.scale.setScalar(scale);
+      this.zoneGroups[zone].add(obj);
+      return obj;
+    };
 
-    const pillarInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.55, 0.72, 1, 7), chalkMat, pillarPositions.length);
-    const initColor = new THREE.Color(0xffffff);
-    pillarInst.setColorAt(0, initColor);
-    if (pillarInst.instanceColor) pillarInst.instanceColor.needsUpdate = true;
-    pillarPositions.forEach(([x, y, z, r, h], i) => {
-      dummy.position.set(x, y, z);
-      dummy.rotation.set(0, 0, (i % 5 === 0 ? 0.05 : -0.03));
-      dummy.scale.set(r, h, r);
-      dummy.updateMatrix();
-      pillarInst.setMatrixAt(i, dummy.matrix);
-      pillarInst.setColorAt(i, i % 3 === 0 ? new THREE.Color(0x88a4b2) : new THREE.Color(0x6d8997));
-    });
-    pillarInst.instanceMatrix.needsUpdate = true;
-    if (pillarInst.instanceColor) pillarInst.instanceColor.needsUpdate = true;
-    pillarInst.receiveShadow = true;
-    this.group.add(pillarInst);
+    // --- ZONE 1: THE DRY SLIPWAY ---
+    addEnv(1, 'chalk_pier_segment', 0, -1.98, -4, 0, 1.0);
+    if (!this.isMobile) addEnv(1, 'chalk_pier_segment', 0, -1.98, -16, 0, 1.0);
+    addEnv(1, 'chalk_pier_segment', 0, -1.58, -35, 0, 1.0);
+    // Majestic chalk arches framing the slipway (z=-17 keeps Tamsin+Mara completely clear!)
+    addEnv(1, 'chalk_arch', 0, 0, -17, 0, 1.35);
+    if (!this.isMobile) addEnv(1, 'chalk_arch', 0, 0.4, -33, 0, 1.35);
+    if (!this.isMobile) addEnv(1, 'chalk_arch', 0, 1.4, -46, 0, 1.35);
+    // Storytelling props
+    addEnv(1, 'tide_gauge', -7.2, 0, -12.5, Math.PI * 0.25, 1.15);
+    addEnv(1, 'dry_skiff', 12.2, -2.4, -14.0, -0.42, 1.25);
+    addEnv(1, 'bollard_post', -7.6, 0, -2.0, 0, 1.0);
+    if (!this.isMobile) addEnv(1, 'bollard_post', 7.6, 0, -2.0, 0.8, 1.0);
+    addEnv(1, 'wind_sail_banner', -7.8, 0, -18.5, Math.PI * 0.12, 1.2, true);
+    if (!this.isMobile) addEnv(1, 'wind_sail_banner', 7.8, 0.4, -36.0, -Math.PI * 0.15, 1.2, true);
 
-    // Instanced overhead arch lintels (1 draw call!)
-    const lintelZs = [-10, -26, -43, -64, -84, -104, -124, -142];
-    const lintelInst = new THREE.InstancedMesh(new THREE.BoxGeometry(19.5, 1.2, 1.4), copperMat, lintelZs.length);
-    lintelInst.setColorAt(0, initColor);
-    if (lintelInst.instanceColor) lintelInst.instanceColor.needsUpdate = true;
-    lintelZs.forEach((z, i) => {
-      const y = z > -55 ? 8.0 : z > -135 ? 11.4 : 12.8;
-      dummy.position.set(0, y, z);
-      dummy.rotation.set(0, 0, (i % 2 === 0 ? 0.03 : -0.03));
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      lintelInst.setMatrixAt(i, dummy.matrix);
-      lintelInst.setColorAt(i, initColor);
-    });
-    lintelInst.instanceMatrix.needsUpdate = true;
-    if (lintelInst.instanceColor) lintelInst.instanceColor.needsUpdate = true;
-    this.group.add(lintelInst);
+    // --- ZONE 2: THE PRISM AQUEDUCT ---
+    addEnv(2, 'verdigris_bridge', 0, 1.8, -65, 0, 1.15);
+    if (!this.isMobile) addEnv(2, 'verdigris_bridge', 0, 2.4, -84, 0, 1.15);
+    if (!this.isMobile) addEnv(2, 'prism_tower', -9.2, 1.8, -72, 0.3, 1.05);
+    addEnv(2, 'prism_tower', 9.2, 3.6, -106, -0.4, 1.05);
+    addEnv(2, 'chalk_arch', 0, 3.6, -96, 0, 1.45);
+    addEnv(2, 'sluice_gate', 0, 4.2, -134.5, 0, 1.25);
+    addEnv(2, 'wind_sail_banner', -8.8, 3.6, -102, Math.PI * 0.1, 1.2, true);
+    if (!this.isMobile) addEnv(2, 'wind_sail_banner', 8.8, 4.2, -124, -Math.PI * 0.12, 1.2, true);
 
-    // 3. Billowing Vertex-Cloth Sail Banners (traveling wind gusts!)
-    this.clothMat = createWindClothMaterial(0xc5beb0);
-    const sailGeo = new THREE.PlaneGeometry(2.6, 5.0, 6, 10);
-    const sailPositions: [number, number, number][] = [
-      [-8.2, 5.2, -10],
-      [8.2, 5.2, -26],
-      [-8.2, 5.6, -43],
-      [9.0, 8.2, -64],
-      [-9.0, 8.6, -104],
-      [9.0, 8.6, -124],
-    ];
-    for (const [x, y, z] of sailPositions) {
-      const sail = new THREE.Mesh(sailGeo, this.clothMat);
-      sail.position.set(x, y, z);
-      this.group.add(sail);
+    // --- ZONE 3: THE TIDAL LOCK ROTUNDA ---
+    addEnv(3, 'prism_tower', -17.5, 2.0, -158, 0.5, 1.15);
+    addEnv(3, 'prism_tower', 17.5, 2.0, -158, -0.5, 1.15);
+    addEnv(3, 'chalk_arch', -16.5, 2.0, -174, Math.PI * 0.35, 1.35);
+    addEnv(3, 'chalk_arch', 16.5, 2.0, -174, -Math.PI * 0.35, 1.35);
+
+    // 3 Colossal Sluice-Gates / Pins holding back the Storm-Ocean Wall!
+    for (const px of [-13, 0, 13]) {
+      const gate = addEnv(3, 'sluice_gate', px, 2.0, -189, 0, 1.65);
+      if (gate) this.sluicePins.push(gate);
     }
 
-    // 4. Additive Volumetric Sun-Shaft Cones
-    const shaftMat = createSunShaftMaterial(0xffd275, 0.11);
+    // 3. Additive Volumetric Sun-Shaft Cones (1 per zone on mobile, 2 on desktop)
+    const shaftMat = createSunShaftMaterial(0xffd275, 0.10);
     const shaftGeo = new THREE.CylinderGeometry(1.4, 4.6, 22, 12, 1, true);
-    const shaftCoords: [number, number, number][] = [
-      [-2, 9.5, -14],
-      [3, 10.5, -48],
-      [-3, 12.0, -82],
-      [2, 13.0, -112],
-      [0, 14.0, -166],
+    const shaftCoords: [ZoneId, number, number, number][] = [
+      [1, -2, 9.5, -14],
+      [2, 2, 12.5, -104],
+      [3, 0, 14.0, -166],
     ];
-    for (const [x, y, z] of shaftCoords) {
+    for (const [zId, x, y, z] of shaftCoords) {
       const shaft = new THREE.Mesh(shaftGeo, shaftMat);
       shaft.position.set(x, y, z);
       shaft.rotation.z = -0.24;
       shaft.rotation.x = 0.12;
-      this.group.add(shaft);
+      this.zoneGroups[zId].add(shaft);
     }
 
-    // 5. Hanging Bronze Buoy-Bells with Real Pendulum Physics & Live Moving Hurricane Lantern Point Lights!
-    const bellGeo = new THREE.ConeGeometry(0.62, 0.95, 10);
-    const chainGeo = new THREE.CylinderGeometry(0.04, 0.04, 1, 6);
-    const lanternGeo = new THREE.OctahedronGeometry(0.26, 0);
+    // 4. Hanging Bronze Buoy-Bells (buoy_bell.glb: TOP PIVOT (0,0,0), hangs -2.20m in -Y!)
     let activeLights = 0;
     const maxLanternLights = isMobile ? 2 : 4;
-
     for (const b of state.bells) {
-      const bellGroup = new THREE.Group();
-      const bellMesh = new THREE.Mesh(bellGeo, brassMat);
-      bellGroup.add(bellMesh);
-
-      if (b.hasLantern) {
-        const lan = new THREE.Mesh(lanternGeo, lanternGlowMat);
-        lan.position.y = -0.62;
-        bellGroup.add(lan);
+      const pivot = new THREE.Group();
+      pivot.position.set(b.pivotX, b.pivotY, b.pivotZ);
+      const bellModel = assets.cloneStatic('buoy_bell', { isMobile });
+      if (bellModel) {
+        // Scale rope length proportionally so bell hangs cleanly at Snap-Vault height
+        const s = b.ropeLength / 2.2;
+        bellModel.scale.set(1.1, s, 1.1);
+        pivot.add(bellModel);
       }
-
-      const chain = new THREE.Mesh(chainGeo, brassMat);
-      chain.scale.y = b.ropeLength;
-      this.group.add(bellGroup, chain);
+      this.zoneGroups[b.zone].add(pivot);
 
       let light: THREE.PointLight | undefined;
       if (b.hasLantern && activeLights < maxLanternLights) {
         light = new THREE.PointLight(0xf4a836, 5.5, 16, 1.8);
-        this.group.add(light);
+        this.zoneGroups[b.zone].add(light);
         activeLights++;
       }
-      this.bellMeshes.set(b.id, { bell: bellGroup, chain, light });
+      this.bellMeshes.set(b.id, { pivot, light, zone: b.zone });
     }
 
-    // 6. Breakable Salt-Glass Amphorae (single InstancedMesh -> 1 draw call!)
-    const ampGeo = new THREE.CylinderGeometry(0.22, 0.34, 0.95, 8);
-    const ampMat = createPainterlyMaterial({ color: 0x7cb0bd, rimColor: 0xffd275, rimStrength: 0.45, roughness: 0.28, metalness: 0.15 });
-    this.amphoraInst = new THREE.InstancedMesh(ampGeo, ampMat, state.amphorae.length);
-    this.amphoraInst.setColorAt(0, initColor);
-    if (this.amphoraInst.instanceColor) this.amphoraInst.instanceColor.needsUpdate = true;
-    state.amphorae.forEach((a, i) => {
-      this.ampDummy.position.set(a.x, a.y + 0.48, a.z);
-      this.ampDummy.scale.setScalar(1);
-      this.ampDummy.updateMatrix();
-      this.amphoraInst.setMatrixAt(i, this.ampDummy.matrix);
-      this.amphoraInst.setColorAt(i, initColor);
+    // 5. Swinging Hurricane Lanterns (hurricane_lantern.glb: TOP PIVOT (0,0,0), hangs -0.95m in -Y!)
+    const lanternSpots: [ZoneId, number, number, number][] = [
+      [1, -5.8, 3.8, -11.5],
+      [1, 3.4, 4.8, -50.0],
+      [2, -6.0, 5.2, -68.5],
+      [3, -12.0, 6.2, -154.0],
+    ];
+    lanternSpots.forEach(([zId, x, y, z], idx) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, y, z);
+      const lm = assets.cloneStatic('hurricane_lantern', { isMobile });
+      if (lm) {
+        lm.scale.setScalar(1.25);
+        pivot.add(lm);
+      }
+      this.zoneGroups[zId].add(pivot);
+      this.lanternPivots.push({ pivot, phase: idx * 1.4, zone: zId });
     });
-    this.amphoraInst.instanceMatrix.needsUpdate = true;
-    if (this.amphoraInst.instanceColor) this.amphoraInst.instanceColor.needsUpdate = true;
-    this.group.add(this.amphoraInst);
 
-    // 7. Dash-Through Salt-Glass Curtains
-    const curtainMat = new THREE.MeshStandardMaterial({
-      color: 0x9cd2e0,
-      emissive: new THREE.Color(0x52a8b8),
-      emissiveIntensity: 0.75,
-      transparent: true,
-      opacity: 0.48,
-      roughness: 0.15,
-      side: THREE.DoubleSide,
+    // 6. Breakable Salt-Glass Amphorae (keep every second amphora on mobile to save draw calls)
+    state.amphorae.forEach((a, idx) => {
+      if (isMobile && idx % 2 === 1) return;
+      const m = assets.cloneStatic('salt_glass_amphora', { isMobile });
+      if (m) {
+        m.position.set(a.x, a.y, a.z);
+        this.zoneGroups[a.zone].add(m);
+        this.amphoraMeshes.set(a.id, m);
+      }
     });
+
+    // 7. Surge-Breakable Salt-Glass Curtains (salt_glass_curtain.glb)
     for (const c of state.curtains) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(c.width, c.height, c.depth), curtainMat);
-      m.position.set(c.x, c.y, c.z);
-      this.group.add(m);
-      this.curtainMeshes.set(c.id, m);
+      const m = assets.cloneStatic('salt_glass_curtain', { isMobile });
+      if (m) {
+        m.position.set(c.x, c.y - c.height * 0.5, c.z);
+        m.scale.set(c.width / 4.0, c.height / 3.6, 1.0);
+        this.zoneGroups[c.zone].add(m);
+        this.curtainMeshes.set(c.id, m);
+      }
     }
 
     // 8. Wind Updraft Ribbons
     const updraftMat = new THREE.MeshBasicMaterial({
       color: 0x9cd2e0,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.24,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -226,125 +199,113 @@ export class WorldRenderer {
     for (const u of state.updrafts) {
       const cyl = new THREE.Mesh(new THREE.CylinderGeometry(u.radius * 0.75, u.radius * 0.9, u.height, 12, 1, true), updraftMat);
       cyl.position.set(u.x, u.y + u.height * 0.5, u.z);
-      this.group.add(cyl);
+      this.zoneGroups[u.zone].add(cyl);
       this.updraftRibbons.push(cyl);
     }
 
-    // 9. Beacons (Checkpoint Lantern Pedestals)
+    // 9. Beacons (beacon_brazier.glb — offset start brazier to x=4.0 so Mara spawns cleanly beside it!)
     for (const b of state.beacons) {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.72, 1.5, 8), brassMat);
-      base.position.set(b.x, b.y + 0.75, b.z);
-      this.group.add(base);
-
-      const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), lanternGlowMat.clone());
-      flame.position.set(b.x, b.y + 1.95, b.z);
-      flame.visible = b.lit;
-      this.group.add(flame);
-
+      const bx = b.id === 'beacon_start' ? 4.0 : b.x;
+      const m = assets.cloneStatic('beacon_brazier', { isMobile });
+      let flame: THREE.Object3D | null = null;
+      if (m) {
+        m.position.set(bx, b.y, b.z);
+        flame = m.getObjectByName('beacon_flame') ?? null;
+        if (flame) flame.visible = b.lit;
+        this.zoneGroups[b.zone].add(m);
+      }
       const light = new THREE.PointLight(0xffb84d, b.lit ? 6.5 : 0, 18, 1.7);
-      light.position.set(b.x, b.y + 2.3, b.z);
-      this.group.add(light);
+      light.position.set(b.x, b.y + 2.4, b.z);
+      this.zoneGroups[b.zone].add(light);
       this.beaconMeshes.set(b.id, { flame, light });
     }
 
-    // 10. Collectible Lore Item Glints (subtle glowing amber brass tokens)
+    // 10. Collectible Lore Item Glints
     const loreGeo = new THREE.OctahedronGeometry(0.28, 0);
     for (const item of state.loreItems) {
       const m = new THREE.Mesh(loreGeo, lanternGlowMat);
       m.position.set(item.x, item.y + 0.55, item.z);
-      this.group.add(m);
+      this.zoneGroups[item.zone].add(m);
       this.loreMeshes.set(item.id, m);
     }
 
-    // 11. Zone 3: Towering Suspended Storm-Ocean Wall + 3 Colossal Brass Sluice-Pins!
+    // 11. Zone 3 Towering Suspended Storm-Ocean Wall
     this.stormOceanMat = createStormOceanMaterial();
     this.stormOceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(110, 56, 28, 16), this.stormOceanMat);
     this.stormOceanMesh.position.set(0, 24, -196);
-    this.group.add(this.stormOceanMesh);
-
-    const pinGeo = new THREE.CylinderGeometry(1.1, 1.3, 18, 10);
-    const pinXs = [-14, 0, 14];
-    for (const px of pinXs) {
-      const pin = new THREE.Mesh(pinGeo, brassMat);
-      pin.position.set(px, 11, -191);
-      this.group.add(pin);
-      this.sluicePins.push(pin);
-    }
+    this.zoneGroups[3].add(this.stormOceanMesh);
   }
 
   public update(state: SimState, time: number): void {
+    // STRICT ZONE VISIBILITY CULLING: keeps Desktop <= 180 and Mobile Landscape <= 110 draw calls!
+    const z = state.zone;
+    this.zoneGroups[1].visible = z === 1;
+    this.zoneGroups[2].visible = z === 2;
+    this.zoneGroups[3].visible = z === 3;
+
     // Wind cloth & ocean wall shaders
-    this.clothMat.uniforms.uTime.value = time;
-    this.clothMat.uniforms.uWind.value = state.windGustStrength;
+    this.windUniforms.uTime.value = time;
+    this.windUniforms.uWind.value = state.windGustStrength;
     this.stormOceanMat.uniforms.uTime.value = time;
     this.stormOceanMat.uniforms.uRelease.value = state.flags.seaReturned ? Math.min(1, state.endingTimer * 0.35) : 0;
 
-    // When Sea Returns, gently roll the ocean wall forward as golden light rises!
     if (state.flags.seaReturned) {
       this.stormOceanMesh.position.z = -196 + Math.min(12, state.endingTimer * 2.2);
     }
 
-    // Update swinging pendulum buoy-bells & live moving warm lights
+    // Swinging pendulum buoy-bells (with distance culling for tight draw-call budget!)
     for (const b of state.bells) {
       const entry = this.bellMeshes.get(b.id);
-      if (!entry) continue;
-      const pos = getBellWorldPos(b);
-      const bellVisible = Math.abs(b.pivotZ - state.player.z) < 68;
-      entry.bell.visible = bellVisible;
-      entry.chain.visible = bellVisible;
-      if (entry.light) entry.light.visible = bellVisible;
-      if (!bellVisible) continue;
-      entry.bell.position.set(pos.x, pos.y, pos.z);
-      entry.bell.rotation.z = b.angle;
-      const pulse = 1 + b.ringFlash * 0.35;
-      entry.bell.scale.setScalar(pulse);
-
-      entry.chain.position.set((b.pivotX + pos.x) * 0.5, (b.pivotY + pos.y) * 0.5, b.pivotZ);
-      entry.chain.rotation.z = b.angle;
+      if (!entry || !this.zoneGroups[entry.zone].visible) continue;
+      const nearBell = Math.abs(b.pivotZ - state.player.z) < 40;
+      entry.pivot.visible = nearBell;
+      if (entry.light) entry.light.visible = nearBell;
+      if (!nearBell) continue;
+      entry.pivot.rotation.z = b.angle;
+      const pulse = 1 + b.ringFlash * 0.18;
+      entry.pivot.scale.set(pulse, 1, pulse);
 
       if (entry.light) {
-        entry.light.position.set(pos.x, pos.y - 0.55, pos.z);
+        const pos = getBellWorldPos(b);
+        entry.light.position.set(pos.x, pos.y - 0.5, pos.z);
         entry.light.intensity = 5.0 + Math.sin(time * 7.5 + b.pivotZ) * 0.6 + b.ringFlash * 6.0;
       }
     }
 
-    // Amphorae instanced visibility
-    for (let i = 0; i < state.amphorae.length; i++) {
-      const a = state.amphorae[i];
-      if (a.broken) {
-        this.amphoraInst.setMatrixAt(i, this.ampZero);
-      } else {
-        this.ampDummy.position.set(a.x, a.y + 0.48, a.z);
-        this.ampDummy.scale.setScalar(1);
-        this.ampDummy.updateMatrix();
-        this.amphoraInst.setMatrixAt(i, this.ampDummy.matrix);
-      }
+    // Swinging hurricane lanterns (distance culled)
+    for (const lan of this.lanternPivots) {
+      if (!this.zoneGroups[lan.zone].visible) continue;
+      const nearLan = Math.abs(lan.pivot.position.z - state.player.z) < 38;
+      lan.pivot.visible = nearLan;
+      if (!nearLan) continue;
+      lan.pivot.rotation.z = Math.sin(time * 2.1 + lan.phase) * (0.08 + state.windGustStrength * 0.16);
     }
-    this.amphoraInst.instanceMatrix.needsUpdate = true;
 
-    // Salt curtains visibility
+    // Amphorae & curtains (distance culled)
+    for (const a of state.amphorae) {
+      const m = this.amphoraMeshes.get(a.id);
+      if (m) m.visible = !a.broken && Math.abs(a.z - state.player.z) < 38;
+    }
     for (const c of state.curtains) {
       const m = this.curtainMeshes.get(c.id);
       if (m) m.visible = !c.shattered;
     }
 
-    // Updraft shimmer
+    // Updrafts
     for (let i = 0; i < this.updraftRibbons.length; i++) {
       this.updraftRibbons[i].rotation.y = time * 1.6 + i;
     }
 
-    // Beacons
+    // Beacons (toggle beacon_flame + distance cull far beacons)
     for (const b of state.beacons) {
       const entry = this.beaconMeshes.get(b.id);
       if (!entry) continue;
-      entry.flame.visible = b.lit;
-      if (b.lit) {
-        entry.flame.rotation.y = time * 2.2;
-        entry.flame.position.y = b.y + 1.95 + Math.sin(time * 4) * 0.08;
-        entry.light.intensity = 6.5 + Math.sin(time * 8) * 0.7;
-      } else {
-        entry.light.intensity = 0;
+      const nearB = Math.abs(b.z - state.player.z) < 42;
+      if (entry.flame) {
+        entry.flame.visible = b.lit && nearB;
+        if (b.lit && nearB) entry.flame.rotation.y = time * 2.2;
       }
+      entry.light.intensity = b.lit && nearB ? 6.5 + Math.sin(time * 8) * 0.7 : 0;
     }
 
     // Lore glints
@@ -358,7 +319,7 @@ export class WorldRenderer {
       }
     }
 
-    // 3 Colossal Sluice-Pins break across Vesper-IX phases!
+    // Sluice gates/pins break across Vesper-IX phases!
     for (let i = 0; i < this.sluicePins.length; i++) {
       this.sluicePins[i].visible = i >= state.boss.sluicePinsBroken;
     }

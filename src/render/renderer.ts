@@ -1,14 +1,15 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { SimEvent, SimState } from '../sim/types';
 import {
+  AnimatedGlbController,
   AssetRegistry,
-  type BossRig,
-  type EnemyRig,
-  type MaraRig,
-  buildBossRig,
-  buildEnemyRig,
-  buildMaraRig,
-  buildNpcRig,
+  type BossVisual,
+  type EnemyVisual,
+  type MaraVisual,
+  createBossVisual,
+  createEnemyVisual,
+  createMaraVisual,
 } from './assets';
 import { WorldRenderer } from './worldRender';
 import { GlasswakeVfx } from './vfx';
@@ -23,12 +24,12 @@ export class GameRenderer {
   public readonly assets = new AssetRegistry();
   public readonly vfx: GlasswakeVfx;
 
-  private world: WorldRenderer;
+  private world: WorldRenderer | null = null;
   private post: PostPipeline;
-  private mara: MaraRig;
-  private enemyRigs = new Map<string, EnemyRig>();
-  private bossRig: BossRig;
-  private npcMeshes = new Map<string, THREE.Group>();
+  private mara: MaraVisual | null = null;
+  private enemyVisuals = new Map<string, EnemyVisual>();
+  private bossVisual: BossVisual | null = null;
+  private npcVisuals = new Map<string, { root: THREE.Group; anim: AnimatedGlbController | null }>();
   private projMeshes = new Map<string, THREE.Mesh>();
   private projGeo = new THREE.OctahedronGeometry(0.35, 0);
   private projGoldMat = new THREE.MeshStandardMaterial({
@@ -46,28 +47,32 @@ export class GameRenderer {
   private lastDrawCalls = 0;
   private lastTriangles = 0;
 
-  constructor(canvas: HTMLCanvasElement, initialState: SimState) {
+  constructor(canvas: HTMLCanvasElement) {
     this.isMobileViewport = window.innerWidth <= 920;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobileViewport, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobileViewport ? 1.25 : 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = !this.isMobileViewport;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    // 70% Dominant Coastal Slate-Teal atmosphere + height/distance fog
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x1b2d38);
-    this.scene.fog = new THREE.FogExp2(0x28404e, 0.0145);
+    this.scene.fog = new THREE.FogExp2(0x28404e, 0.0135);
+
+    // Coastal PMREM environment map so metallic brass/copper GLBs catch warm/cool reflections (never black!)
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.65;
+    pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 260);
 
-    // Coastal Hemisphere + Warm Directional Sunlight
-    const hemi = new THREE.HemisphereLight(0x88aec0, 0x223038, 1.05);
+    const hemi = new THREE.HemisphereLight(0x9ac0d2, 0x26353e, 1.15);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xffdfb0, 1.65);
+    this.sunLight = new THREE.DirectionalLight(0xffe1b5, 1.75);
     this.sunLight.position.set(18, 32, 16);
     this.sunLight.castShadow = !this.isMobileViewport;
     if (this.sunLight.castShadow) {
@@ -82,37 +87,58 @@ export class GameRenderer {
     }
     this.scene.add(this.sunLight, this.sunLight.target);
 
-    // World, VFX, Hero, Enemies, Boss, NPCs
-    this.world = new WorldRenderer(initialState, this.isMobileViewport);
-    this.scene.add(this.world.group);
-
     this.vfx = new GlasswakeVfx();
     this.scene.add(this.vfx.group);
 
-    this.mara = buildMaraRig();
+    this.post = new PostPipeline(this.renderer, this.scene, this.camera, this.isMobileViewport);
+    this.killFlashEl = document.getElementById('kill-flash');
+  }
+
+  public async initAssets(initialState: SimState): Promise<void> {
+    await this.assets.loadManifestAndModels();
+
+    this.world = new WorldRenderer(initialState, this.assets, this.isMobileViewport);
+    this.scene.add(this.world.group);
+
+    this.mara = createMaraVisual(this.assets, this.isMobileViewport);
     this.scene.add(this.mara.root);
 
     for (const e of initialState.enemies) {
-      const rig = buildEnemyRig(e.kind);
-      this.scene.add(rig.root);
-      this.enemyRigs.set(e.id, rig);
+      const vis = createEnemyVisual(e.kind, this.assets, this.isMobileViewport);
+      this.scene.add(vis.root);
+      this.enemyVisuals.set(e.id, vis);
     }
 
-    this.bossRig = buildBossRig();
-    this.scene.add(this.bossRig.root, this.bossRig.chainLine, ...this.bossRig.ballastMeshes);
+    this.bossVisual = createBossVisual(this.assets, this.isMobileViewport);
+    this.scene.add(this.bossVisual.root, this.bossVisual.chainLine, ...this.bossVisual.ballastMeshes);
 
     for (const npc of initialState.npcs) {
-      const rig = buildNpcRig(npc.kind);
-      rig.position.set(npc.x, npc.y, npc.z);
-      rig.rotation.y = npc.facingYaw;
-      this.scene.add(rig);
-      this.npcMeshes.set(npc.id, rig);
+      if (npc.kind === 'tamsin' || npc.kind === 'bell_ringer') {
+        const rigged = this.assets.cloneRigged(npc.kind, { isMobile: this.isMobileViewport });
+        if (rigged) {
+          rigged.root.position.set(npc.x, npc.y, npc.z);
+          rigged.root.rotation.y = npc.facingYaw;
+          rigged.anim.play('Idle', true, 0);
+          this.scene.add(rigged.root);
+          this.npcVisuals.set(npc.id, { root: rigged.root, anim: rigged.anim });
+        }
+      } else {
+        // Recording buoy uses bollard_post + glowing amber orb
+        const buoyGroup = new THREE.Group();
+        const post = this.assets.cloneStatic('bollard_post', { isMobile: this.isMobileViewport });
+        if (post) buoyGroup.add(post);
+        const orb = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.26, 0),
+          new THREE.MeshStandardMaterial({ color: 0xffd275, emissive: new THREE.Color(0xf4a836), emissiveIntensity: 2.0 }),
+        );
+        orb.position.y = 1.45;
+        buoyGroup.add(orb);
+        buoyGroup.position.set(npc.x, npc.y, npc.z);
+        buoyGroup.rotation.y = npc.facingYaw;
+        this.scene.add(buoyGroup);
+        this.npcVisuals.set(npc.id, { root: buoyGroup, anim: null });
+      }
     }
-
-    this.post = new PostPipeline(this.renderer, this.scene, this.camera, this.isMobileViewport);
-    this.killFlashEl = document.getElementById('kill-flash');
-
-    void this.assets.loadManifest();
   }
 
   public setQuality(mode: 'auto' | 'high' | 'mobile'): void {
@@ -193,14 +219,12 @@ export class GameRenderer {
   }
 
   public render(state: SimState, dt: number, isTitleMode: boolean): void {
-    // FPS tracker
     if (dt > 0.0001) {
       this.fpsSamples.push(1 / dt);
       if (this.fpsSamples.length > 30) this.fpsSamples.shift();
       this.lastFps = Math.round(this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length);
     }
 
-    // Kill-flash fade
     if (this.killFlashTimer > 0) {
       this.killFlashTimer = Math.max(0, this.killFlashTimer - dt);
       if (this.killFlashEl) {
@@ -208,126 +232,162 @@ export class GameRenderer {
       }
     }
 
-    // Follow player with shadow camera
-    this.sunLight.position.set(state.player.x + 18, state.player.y + 30, state.player.z + 16);
-    this.sunLight.target.position.set(state.player.x, state.player.y, state.player.z);
-
-    // Sync Mara rig
     const p = state.player;
-    this.mara.root.visible = !p.dead;
-    this.mara.root.position.set(p.x, p.y, p.z);
-    this.mara.body.rotation.y = p.yaw;
+    this.sunLight.position.set(p.x + 18, p.y + 30, p.z + 16);
+    this.sunLight.target.position.set(p.x, p.y, p.z);
 
-    const speed = Math.hypot(p.vx, p.vz);
-    this.mara.body.rotation.x = p.surgeTimer > 0 ? 0.36 : Math.min(0.18, speed * 0.015);
-    this.mara.body.position.y = p.grounded && speed > 1 ? Math.abs(Math.sin(state.time * 14)) * 0.12 : 0;
+    // 1. Sync Mara rigged GLB + 13 Animation Clips + secondary scarf bone sway
+    if (this.mara) {
+      this.mara.root.visible = !p.dead;
+      this.mara.root.position.set(p.x, p.y, p.z);
+      if (this.mara.model) {
+        this.mara.model.rotation.y = p.yaw;
+      }
+      const speed = Math.hypot(p.vx, p.vz);
+      if (this.mara.anim) {
+        if (p.hurtFlash > 0) this.mara.anim.play('Hurt', false, 0.05);
+        else if (p.surgeTimer > 0) this.mara.anim.play('Surge', false, 0.05);
+        else if (p.snapVaultTimer > 0) this.mara.anim.play('SnapVault', false, 0.05);
+        else if (p.deflectTimer > 0) this.mara.anim.play('Deflect', false, 0.05);
+        else if (p.attackTimer > 0) {
+          const clip = p.comboStep === 3 ? 'Combo3' : p.comboStep === 2 ? 'Combo2' : 'Combo1';
+          this.mara.anim.play(clip, false, 0.05);
+        } else if (p.mending) this.mara.anim.play('Mend', true, 0.1);
+        else if (!p.grounded) this.mara.anim.play(p.vy > 0.5 ? 'Jump' : 'Fall', true, 0.08);
+        else if (speed > 0.8) this.mara.anim.play('Run', true, 0.08);
+        else this.mara.anim.play('Idle', true, 0.12);
+        this.mara.anim.update(dt);
+      }
+      // Subtle secondary wind/velocity sway on Scarf_01..Scarf_04
+      for (let i = 0; i < this.mara.scarfBones.length; i++) {
+        this.mara.scarfBones[i].rotation.x = Math.sin(state.time * (5 + speed * 0.4) - i * 0.7) * (0.08 + state.windGustStrength * 0.12);
+      }
 
-    // Flowing scarf trail
-    for (let i = 0; i < this.mara.scarfSegments.length; i++) {
-      const seg = this.mara.scarfSegments[i];
-      const wave = Math.sin(state.time * (8 + speed * 0.4) - i * 0.9) * (0.06 + i * 0.03);
-      seg.position.x = wave;
-      seg.position.y = 1.42 - i * 0.04 + (p.surgeTimer > 0 ? 0.08 : 0);
+      const smearMat = this.mara.smearArc.material as THREE.MeshBasicMaterial;
+      if (p.attackTimer > 0) {
+        const prog = 1 - p.attackTimer / 0.18;
+        this.mara.smearArc.rotation.z = p.yaw + Math.PI / 2;
+        smearMat.opacity = Math.sin(prog * Math.PI) * 0.72;
+      } else {
+        smearMat.opacity = 0;
+      }
+      (this.mara.deflectRing.material as THREE.MeshBasicMaterial).opacity = p.deflectTimer > 0 ? 0.85 : 0;
+      this.mara.deflectRing.rotation.y = state.time * 6;
+      (this.mara.mendRing.material as THREE.MeshBasicMaterial).opacity = p.mending ? 0.55 + Math.sin(state.time * 12) * 0.2 : 0;
     }
 
-    // Blade swing & smear arc
-    const smearMat = this.mara.smearArc.material as THREE.MeshBasicMaterial;
-    if (p.attackTimer > 0) {
-      const prog = 1 - p.attackTimer / 0.18;
-      const swingDir = p.comboStep === 2 ? -1 : 1;
-      this.mara.bladePivot.rotation.y = swingDir * (-1.3 + prog * 2.6);
-      this.mara.smearArc.rotation.z = p.yaw + Math.PI / 2;
-      smearMat.opacity = Math.sin(prog * Math.PI) * 0.72;
-    } else {
-      this.mara.bladePivot.rotation.y = 0.25;
-      smearMat.opacity = 0;
-    }
-
-    // Deflect & Mend rings
-    (this.mara.deflectRing.material as THREE.MeshBasicMaterial).opacity = p.deflectTimer > 0 ? 0.85 : 0;
-    this.mara.deflectRing.rotation.y = state.time * 6;
-    (this.mara.mendRing.material as THREE.MeshBasicMaterial).opacity = p.mending ? 0.55 + Math.sin(state.time * 12) * 0.2 : 0;
-
-    // Sync Enemies
+    // 2. Sync Rigged Enemies + Zone culling
     for (const e of state.enemies) {
-      const rig = this.enemyRigs.get(e.id);
-      if (!rig) continue;
-      rig.root.visible = e.alive;
-      if (!e.alive) continue;
-      rig.root.position.set(e.x, e.y, e.z);
-      rig.body.rotation.y = e.yaw;
-      rig.coreMesh.rotation.y = state.time * 2.5;
+      const vis = this.enemyVisuals.get(e.id);
+      if (!vis) continue;
+      const inZone = e.zone === state.zone || (!this.isMobileViewport && Math.abs(e.z - p.z) < 48);
+      vis.root.visible = e.alive && inZone;
+      if (!vis.root.visible) continue;
 
-      // Telegraph Gold vs Crimson halo!
+      vis.root.position.set(e.x, e.y, e.z);
+      if (vis.model) vis.model.rotation.y = e.yaw;
+
+      if (vis.anim) {
+        if (e.staggerTimer > 0) vis.anim.play('Stagger', true, 0.08);
+        else if (e.hitFlash > 0) vis.anim.play('Hurt', false, 0.05);
+        else if (e.aiState === 'windup' || e.aiState === 'attack') {
+          if (e.kind === 'barnacle_hulk') vis.anim.play(e.attackKind === 'slam' ? 'Slam' : 'Sweep', false, 0.08);
+          else if (e.kind === 'kite_drone') vis.anim.play('GoldDive', false, 0.08);
+          else vis.anim.play(e.attackKind === 'beam' ? 'BeamSweep' : 'BoltCast', false, 0.08);
+        } else if (e.aiState === 'chase') {
+          vis.anim.play(e.kind === 'kite_drone' ? 'Glide' : e.kind === 'prism_sentinel' ? 'Strafe' : 'Walk', true, 0.1);
+        } else {
+          vis.anim.play(e.kind === 'kite_drone' ? 'Hover' : 'Idle', true, 0.12);
+        }
+        vis.anim.update(dt);
+      }
+
       if (e.telegraph === 'gold') {
-        rig.telegraphMat.color.setHex(0xffd275);
-        rig.telegraphMat.opacity = 0.65 + Math.sin(state.time * 26) * 0.25;
-        rig.telegraphHalo.scale.setScalar(1.0 + Math.sin(state.time * 18) * 0.12);
+        vis.telegraphMat.color.setHex(0xffd275);
+        vis.telegraphMat.opacity = 0.65 + Math.sin(state.time * 26) * 0.25;
       } else if (e.telegraph === 'red') {
-        rig.telegraphMat.color.setHex(0xe84855);
-        rig.telegraphMat.opacity = 0.72 + Math.sin(state.time * 30) * 0.25;
-        rig.telegraphHalo.scale.setScalar(1.1 + Math.sin(state.time * 20) * 0.15);
+        vis.telegraphMat.color.setHex(0xe84855);
+        vis.telegraphMat.opacity = 0.72 + Math.sin(state.time * 30) * 0.25;
       } else if (e.staggerTimer > 0) {
-        rig.telegraphMat.color.setHex(0x7be0c3);
-        rig.telegraphMat.opacity = 0.45;
+        vis.telegraphMat.color.setHex(0x7be0c3);
+        vis.telegraphMat.opacity = 0.45;
       } else {
-        rig.telegraphMat.opacity = 0;
+        vis.telegraphMat.opacity = 0;
       }
     }
 
-    // Sync Boss Vesper-IX
+    // 3. Sync Vesper-IX Boss + Phase 1/2/3 Chest Core Fracture Nodes!
     const b = state.boss;
-    this.bossRig.root.visible = !b.defeated;
-    this.bossRig.chainLine.visible = b.active && !b.defeated;
-    for (const bm of this.bossRig.ballastMeshes) bm.visible = b.active && !b.defeated;
+    if (this.bossVisual) {
+      const bossVisible = !b.defeated && state.zone === 3;
+      this.bossVisual.root.visible = bossVisible;
+      this.bossVisual.chainLine.visible = bossVisible && b.active;
+      for (const bm of this.bossVisual.ballastMeshes) bm.visible = bossVisible && b.active;
 
-    if (!b.defeated) {
-      this.bossRig.root.position.set(b.x, b.y, b.z);
-      this.bossRig.body.rotation.y = b.yaw;
-      this.bossRig.glassCore.rotation.y = state.time * (1.2 + b.phase * 0.8);
-      this.bossRig.glassCore.rotation.x = state.time * 0.7;
+      if (bossVisible) {
+        this.bossVisual.root.position.set(b.x, b.y, b.z);
+        if (this.bossVisual.model) this.bossVisual.model.rotation.y = b.yaw;
 
-      // Cracking glass core shifts brighter/hotter across Phases 1 -> 2 -> 3
-      if (b.phase === 3) {
-        this.bossRig.glassCoreMat.emissive.setHex(0xe84855);
-        this.bossRig.glassCoreMat.emissiveIntensity = 2.6;
-      } else if (b.phase === 2) {
-        this.bossRig.glassCoreMat.emissive.setHex(0xff8c2b);
-        this.bossRig.glassCoreMat.emissiveIntensity = 2.3;
-      } else {
-        this.bossRig.glassCoreMat.emissive.setHex(0xf4a836);
-        this.bossRig.glassCoreMat.emissiveIntensity = 1.9;
+        // Strictly toggle chest glass-core fracture nodes by Vesper-IX phase (1 / 2 / 3)!
+        if (this.bossVisual.coreP1) this.bossVisual.coreP1.visible = b.phase === 1;
+        if (this.bossVisual.coreP2) this.bossVisual.coreP2.visible = b.phase === 2;
+        if (this.bossVisual.coreP3) this.bossVisual.coreP3.visible = b.phase === 3;
+
+        if (this.bossVisual.anim) {
+          if (b.aiState === 'phase_break') this.bossVisual.anim.play('PhaseBreak', false, 0.08);
+          else if (b.staggerTimer > 0) this.bossVisual.anim.play('Stagger', true, 0.08);
+          else if (b.aiState === 'windup' || b.aiState === 'attack') {
+            this.bossVisual.anim.play(b.attackKind === 'gold_flail' || b.attackKind === 'sweep' ? 'FlailSweep' : 'Slam', false, 0.08);
+          } else if (b.active) this.bossVisual.anim.play('Walk', true, 0.12);
+          else this.bossVisual.anim.play('Idle', true, 0.12);
+          this.bossVisual.anim.update(dt);
+        }
+
+        if (b.telegraph === 'gold') {
+          this.bossVisual.telegraphMat.color.setHex(0xffd275);
+          this.bossVisual.telegraphMat.opacity = 0.7 + Math.sin(state.time * 24) * 0.25;
+        } else if (b.telegraph === 'red') {
+          this.bossVisual.telegraphMat.color.setHex(0xe84855);
+          this.bossVisual.telegraphMat.opacity = 0.78 + Math.sin(state.time * 28) * 0.2;
+        } else {
+          this.bossVisual.telegraphMat.opacity = 0;
+        }
+
+        const pts: THREE.Vector3[] = [new THREE.Vector3(b.x, b.y + 3.4, b.z)];
+        for (let i = 0; i < b.ballastNodes.length; i++) {
+          const n = b.ballastNodes[i];
+          const m = this.bossVisual.ballastMeshes[i];
+          m.position.set(n.x, n.y, n.z);
+          m.rotation.y = state.time * 3 + i;
+          m.scale.setScalar(1 + n.ringFlash * 0.5);
+          pts.push(new THREE.Vector3(n.x, n.y, n.z));
+        }
+        this.bossVisual.chainLine.geometry.setFromPoints(pts);
       }
-
-      // Arms animate during windup/attack
-      const armPitch = b.aiState === 'windup' ? -1.4 : b.aiState === 'attack' ? 0.9 : Math.sin(state.time * 2) * 0.15;
-      this.bossRig.leftArm.rotation.x = armPitch;
-      this.bossRig.rightArm.rotation.x = -armPitch * 0.8;
-
-      if (b.telegraph === 'gold') {
-        this.bossRig.telegraphMat.color.setHex(0xffd275);
-        this.bossRig.telegraphMat.opacity = 0.7 + Math.sin(state.time * 24) * 0.25;
-      } else if (b.telegraph === 'red') {
-        this.bossRig.telegraphMat.color.setHex(0xe84855);
-        this.bossRig.telegraphMat.opacity = 0.78 + Math.sin(state.time * 28) * 0.2;
-      } else {
-        this.bossRig.telegraphMat.opacity = 0;
-      }
-
-      // Update swinging bronze ballast-chain nodes
-      const pts: THREE.Vector3[] = [new THREE.Vector3(b.x, b.y + 3.4, b.z)];
-      for (let i = 0; i < b.ballastNodes.length; i++) {
-        const n = b.ballastNodes[i];
-        const m = this.bossRig.ballastMeshes[i];
-        m.position.set(n.x, n.y, n.z);
-        m.rotation.y = state.time * 3 + i;
-        m.scale.setScalar(1 + n.ringFlash * 0.5);
-        pts.push(new THREE.Vector3(n.x, n.y, n.z));
-      }
-      this.bossRig.chainLine.geometry.setFromPoints(pts);
     }
 
-    // Sync Projectiles
+    // 4. Sync NPCs (Tamsin & Bell-Ringer clips + zone culling)
+    for (const npc of state.npcs) {
+      const vis = this.npcVisuals.get(npc.id);
+      if (!vis) continue;
+      vis.root.visible = npc.zone === state.zone && Math.abs(npc.z - p.z) < 36;
+      if (!vis.root.visible) continue;
+      if (vis.anim) {
+        const dist = Math.hypot(p.x - npc.x, p.z - npc.z);
+        if (npc.kind === 'tamsin') {
+          if (state.activeDialogue?.speaker === npc.name) vis.anim.play('Talk', true, 0.12);
+          else if (dist < 6.5) vis.anim.play('Wave', true, 0.15);
+          else vis.anim.play('Idle', true, 0.15);
+        } else if (npc.kind === 'bell_ringer') {
+          if (npc.acted) vis.anim.play('RingBell', true, 0.12);
+          else if (dist < 8.0) vis.anim.play('Wave', true, 0.15);
+          else vis.anim.play('Idle', true, 0.15);
+        }
+        vis.anim.update(dt);
+      }
+    }
+
+    // 5. Sync Projectiles
     const activeIds = new Set<string>();
     for (const pr of state.projectiles) {
       activeIds.add(pr.id);
@@ -347,32 +407,17 @@ export class GameRenderer {
       }
     }
 
-    // Update World & VFX
-    this.world.update(state, state.time);
+    // 6. Update World, VFX & Camera
+    if (this.world) this.world.update(state, state.time);
     this.vfx.update(dt, state.time, state.windGustStrength, p.z);
 
-    // Update Camera
     if (isTitleMode) {
       this.kineticCam.updateTitleVista(this.camera, state.time);
     } else {
       this.kineticCam.updateGameplay(this.camera, state, dt);
     }
 
-    // Zone-distance visibility culling keeps mobile & desktop draw calls super tight!
-    for (const e of state.enemies) {
-      const rig = this.enemyRigs.get(e.id);
-      if (rig && e.alive) {
-        rig.root.visible = Math.abs(e.z - p.z) < 55;
-      }
-    }
-    if (!b.defeated) {
-      const bossNear = Math.abs(b.z - p.z) < 68;
-      this.bossRig.root.visible = bossNear;
-      this.bossRig.chainLine.visible = bossNear && b.active;
-      for (const bm of this.bossRig.ballastMeshes) bm.visible = bossNear && b.active;
-    }
-
-    // Track true total draw calls for the frame (autoReset=false -> reset once per frame)
+    // Measure true total frame draw calls
     this.renderer.info.autoReset = false;
     this.renderer.info.reset();
     this.post.render(state.time);
@@ -380,11 +425,12 @@ export class GameRenderer {
     this.lastTriangles = this.renderer.info.render.triangles;
   }
 
-  public getStats(): { drawCalls: number; triangles: number; fps: number } {
+  public getStats(): { drawCalls: number; triangles: number; fps: number; assetsReady: boolean } {
     return {
       drawCalls: this.lastDrawCalls,
       triangles: this.lastTriangles,
       fps: this.lastFps,
+      assetsReady: this.assets.ready,
     };
   }
 }

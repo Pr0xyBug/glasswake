@@ -31,9 +31,14 @@ const hudRoot = document.getElementById('hud-root') as HTMLElement;
 let sim = new GameSim(loadSave());
 let isTitleMode = true;
 
-const renderer = new GameRenderer(canvas, sim.state);
+const renderer = new GameRenderer(canvas);
 const audio = new AudioManager();
 const input = new InputManager(canvas);
+
+// Load all 21 rigged & modular GLBs and pass manifest to AudioManager
+void renderer.initAssets(sim.state).then(() => {
+  audio.setManifest(renderer.assets.manifest);
+});
 
 const hud = new HudController(hudRoot, input, {
   onStartNewRun: () => {
@@ -42,6 +47,7 @@ const hud = new HudController(hudRoot, input, {
     isTitleMode = false;
     hud.setTitleMode(false, true);
     hud.showZoneCard(ZONE_TITLES[1].title, ZONE_TITLES[1].subtitle);
+    renderer.kineticCam.snapTo(sim.state);
     writeSave(sim.toSaveSnapshot());
   },
   onContinueRun: () => {
@@ -51,6 +57,7 @@ const hud = new HudController(hudRoot, input, {
     hud.setTitleMode(false, true);
     const meta = ZONE_TITLES[sim.state.zone];
     hud.showZoneCard(meta.title, meta.subtitle);
+    renderer.kineticCam.snapTo(sim.state);
   },
   onReturnToTitle: () => {
     writeSave(sim.toSaveSnapshot());
@@ -72,6 +79,7 @@ const hud = new HudController(hudRoot, input, {
     }
   },
   onPauseChanged: (paused) => audio.setPaused(paused),
+  onUiSound: (kind) => audio.playUi(kind),
 });
 
 hud.setTitleMode(true, Boolean(loadSave()));
@@ -93,6 +101,7 @@ interface GlasswakeTestHook {
   getRenderStats: () => ReturnType<typeof renderer.getStats>;
   startNewRun: () => void;
   teleportToZone: (z: ZoneId) => void;
+  setBossPhase: (phase: 1 | 2 | 3) => void;
   triggerVfxDemo: () => void;
   openTamsinDialogue: () => void;
   openOptions: () => void;
@@ -106,6 +115,7 @@ interface GlasswakeTestHook {
     isTitleMode = false;
     hud.setTitleMode(false, true);
     hud.showZoneCard(ZONE_TITLES[1].title, ZONE_TITLES[1].subtitle);
+    renderer.kineticCam.snapTo(sim.state);
   },
   teleportToZone: (z: ZoneId) => {
     if (isTitleMode) {
@@ -118,6 +128,12 @@ interface GlasswakeTestHook {
     const meta = ZONE_TITLES[z];
     hud.showZoneCard(meta.title, meta.subtitle);
   },
+  setBossPhase: (phase: 1 | 2 | 3) => {
+    sim.state.boss.active = true;
+    sim.state.boss.phase = phase;
+    sim.state.boss.sluicePinsBroken = phase - 1;
+    sim.state.boss.hp = Math.round(sim.state.boss.maxHp * (phase === 1 ? 1.0 : phase === 2 ? 0.55 : 0.22));
+  },
   triggerVfxDemo: () => {
     const p = sim.state.player;
     renderer.vfx.spawnSparks(p.x, p.y + 1.4, p.z - 2.2, 'amber', 32, 9);
@@ -128,9 +144,10 @@ interface GlasswakeTestHook {
   openTamsinDialogue: () => {
     const tamsin = sim.state.npcs.find((n) => n.kind === 'tamsin');
     if (tamsin) {
-      sim.state.player.x = tamsin.x + 1.4;
+      sim.state.player.x = tamsin.x + 1.6;
       sim.state.player.y = tamsin.y;
-      sim.state.player.z = tamsin.z + 1.2;
+      sim.state.player.z = tamsin.z + 1.4;
+      renderer.kineticCam.snapTo(sim.state);
       sim.stepFixed({ ...EMPTY_INPUT, interactPressed: true });
     }
   },
@@ -145,10 +162,10 @@ function frame(now: number): void {
   lastTime = now;
 
   if (isTitleMode) {
-    // Advance ambient wind & pendulums in title vista without moving player
     sim.state.time += dt;
     sim.state.windGustPhase = (sim.state.time / 7.0) % 1.0;
     sim.state.windGustStrength = 0.25 + Math.max(0, Math.sin(sim.state.windGustPhase * Math.PI * 2)) * 0.7;
+    audio.updateAmbience(sim.state, true);
     renderer.render(sim.state, dt, true);
     return;
   }
@@ -169,7 +186,7 @@ function frame(now: number): void {
         }
       }
     }
-    audio.updateAmbience(sim.state);
+    audio.updateAmbience(sim.state, false);
   }
 
   renderer.render(sim.state, dt, false);
