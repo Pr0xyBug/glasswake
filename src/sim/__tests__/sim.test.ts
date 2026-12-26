@@ -1,6 +1,6 @@
 import { DEATH_FADE_MAX_ALPHA, shouldSuppressContextualPrompt, stepDeathFadeAlpha } from '../../ui/hud';
 import * as THREE from 'three';
-import { KineticCamera } from '../../render/camera';
+import { CHALK_ARCH_PILLAR_AABBS, DECORATIVE_PLINTH_AABBS, KineticCamera, segmentIntersectsAabb } from '../../render/camera';
 import { describe, expect, it } from 'vitest';
 import { EMPTY_INPUT, FIXED_DT, GameSim, TUNING } from '../engine';
 import { applyBossDamage, damagePlayer } from '../player';
@@ -456,7 +456,7 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     expect(shouldSuppressContextualPrompt({ activeDialogue: null, player: { dead: false } }, 'none')).toBe(false);
   });
 
-  it('GW-QA-R6-02: x=-4 lane camera clears the z=-96 chalk_arch pillar through z=-95..-104', () => {
+  it('GW-QA-R6-02: x=-4 lane camera & 3D sightline clear z=-96 chalk_arch pillar at z=-95.2..-105', () => {
     const sim = new GameSim();
     const kcam = new KineticCamera();
     const cam = new THREE.PerspectiveCamera(54, 16 / 9, 0.2, 260);
@@ -465,20 +465,69 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     sim.state.player.z = -92.0;
     kcam.snapTo(sim.state);
 
-    for (let z = -94; z >= -105; z -= 1) {
+    for (const z of [-94.0, -95.2, -96.0, -97.5, -99.0, -102.0, -105.0]) {
       sim.state.player.x = -4.0;
       sim.state.player.y = 3.6;
       sim.state.player.z = z;
       for (let f = 0; f < 15; f++) {
         kcam.updateGameplay(cam, sim.state, 1 / 60);
       }
-      // Whenever camera is within the z=-96 chalk_arch Z footprint [-97.8, -94.2], it must clear the left pillar (|x| < 2.2)
-      if (cam.position.z >= -97.8 && cam.position.z <= -94.2) {
-        expect(Math.abs(cam.position.x)).toBeLessThan(2.2);
+      const target = new THREE.Vector3(-4.0, 3.6 + 1.15, z);
+      for (const pillar of CHALK_ARCH_PILLAR_AABBS) {
+        // Camera lens must never sit inside any chalk_arch pillar AABB
+        const camInside =
+          cam.position.x >= pillar.minX - 0.2 &&
+          cam.position.x <= pillar.maxX + 0.2 &&
+          cam.position.y >= pillar.minY - 0.2 &&
+          cam.position.y <= pillar.maxY + 0.2 &&
+          cam.position.z >= pillar.minZ - 0.2 &&
+          cam.position.z <= pillar.maxZ + 0.2;
+        expect(camInside).toBe(false);
+
+        // 3D sightline from lens to Mara (outside Mara's body radius when grazing z=-95.2) must have ZERO pillar hit
+        const targetInside =
+          target.x >= pillar.minX &&
+          target.x <= pillar.maxX &&
+          target.y >= pillar.minY &&
+          target.y <= pillar.maxY &&
+          target.z >= pillar.minZ &&
+          target.z <= pillar.maxZ;
+        const tStart = targetInside ? 0.35 : 0.02;
+        expect(segmentIntersectsAabb(target, cam.position, pillar, 0, tStart, 1.0)).toBeNull();
       }
-      // Whenever z=-96 lies between Mara and the camera, camera must pull inward clear of the left pillar
-      if (z <= -95 && cam.position.z >= -96.5) {
-        expect(Math.abs(cam.position.x)).toBeLessThan(2.2);
+    }
+  });
+
+  it('GW-QA-R7-01: salt-basin far-left strafe (x=-10, z=-60/-66 & x=-9.2, z=-75) keeps lens & 3D sightline clear of pier plinths & decks', () => {
+    const sim = new GameSim();
+    const kcam = new KineticCamera();
+    const cam = new THREE.PerspectiveCamera(54, 16 / 9, 0.2, 260);
+    const elevatedPlats = sim.state.platforms.filter((pl) => pl.maxY > -2.4 + 0.25);
+
+    for (const spot of [
+      { x: -10.0, z: -60.0 },
+      { x: -10.0, z: -66.0 },
+      { x: -9.2, z: -75.0 },
+    ]) {
+      sim.state.player.x = spot.x;
+      sim.state.player.y = -2.4;
+      sim.state.player.z = spot.z;
+      sim.state.player.dead = false;
+      kcam.snapTo(sim.state);
+      for (let f = 0; f < 15; f++) {
+        kcam.updateGameplay(cam, sim.state, 1 / 60);
+      }
+      const target = new THREE.Vector3(spot.x, -2.4 + 1.15, spot.z);
+      for (const obs of [...DECORATIVE_PLINTH_AABBS, ...elevatedPlats]) {
+        const camInside =
+          cam.position.x >= obs.minX - 0.15 &&
+          cam.position.x <= obs.maxX + 0.15 &&
+          cam.position.y >= obs.minY - 0.15 &&
+          cam.position.y <= obs.maxY + 0.15 &&
+          cam.position.z >= obs.minZ - 0.15 &&
+          cam.position.z <= obs.maxZ + 0.15;
+        expect(camInside).toBe(false);
+        expect(segmentIntersectsAabb(target, cam.position, obs, 0, 0.02, 1.0)).toBeNull();
       }
     }
   });
