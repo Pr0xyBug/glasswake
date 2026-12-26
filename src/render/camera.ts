@@ -34,7 +34,7 @@ const CHALK_ARCH_FOOTPRINTS: readonly ChalkArchFootprint[] = [
   { id: 'arch_z1_1', z: -20.5, baseY: 0.0, topY: 9.2, halfZ: 1.35, innerX: 2.2, outerX: 4.15 },
   { id: 'arch_z1_2', z: -33.0, baseY: 0.4, topY: 9.6, halfZ: 1.35, innerX: 2.2, outerX: 4.15 },
   { id: 'arch_z1_3', z: -46.0, baseY: 1.4, topY: 10.6, halfZ: 1.35, innerX: 2.2, outerX: 4.15 },
-  { id: 'arch_z2_1', z: -96.0, baseY: 3.6, topY: 13.5, halfZ: 1.45, innerX: 2.35, outerX: 4.45 },
+  { id: 'arch_z2_1', z: -96.0, baseY: 3.6, topY: 13.5, halfZ: 1.45, innerX: 5.3, outerX: 9.95 },
 ];
 
 export const CHALK_ARCH_PILLAR_AABBS: readonly CameraObstacleAabb[] = CHALK_ARCH_FOOTPRINTS.flatMap((a) => [

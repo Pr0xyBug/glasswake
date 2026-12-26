@@ -484,7 +484,7 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
           cam.position.z <= pillar.maxZ + 0.2;
         expect(camInside).toBe(false);
 
-        // 3D sightline from lens to Mara (outside Mara's body radius when grazing z=-95.2) must have ZERO pillar hit
+        // Mara walking x=-4 through z=-95.2..-105 must never overlap any chalk_arch column mesh
         const targetInside =
           target.x >= pillar.minX &&
           target.x <= pillar.maxX &&
@@ -492,8 +492,9 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
           target.y <= pillar.maxY &&
           target.z >= pillar.minZ &&
           target.z <= pillar.maxZ;
-        const tStart = targetInside ? 0.35 : 0.02;
-        expect(segmentIntersectsAabb(target, cam.position, pillar, 0, tStart, 1.0)).toBeNull();
+        expect(targetInside).toBe(false);
+        // Full 3D sightline [0, 1] from Mara to camera lens must have ZERO pillar intersection
+        expect(segmentIntersectsAabb(target, cam.position, pillar, 0, 0, 1.0)).toBeNull();
       }
     }
   });

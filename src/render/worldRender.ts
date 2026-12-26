@@ -212,7 +212,8 @@ export class WorldRenderer {
     if (!this.isMobile) addEnv(1, 'wind_sail_banner', 6.2, 0.4, -36.0, -Math.PI * 0.15, 1.15, true);
 
     // Zone 2 & 3 shared banners & chalk arches (already in boot set!)
-    addEnv(2, 'chalk_arch', 0, 3.6, -96, 0, 1.45);
+    const z2ArenaArch = addEnv(2, 'chalk_arch', 0, 3.6, -96, 0, 1.45);
+    if (z2ArenaArch) z2ArenaArch.scale.x = 3.3; // GW-QA-R6-02: columns at |x|=5.3..9.9 on +-11 arena, keeping x=-4 wide open
     addEnv(2, 'wind_sail_banner', -6.8, 3.6, -102, Math.PI * 0.1, 1.15, true);
     if (!this.isMobile) addEnv(2, 'wind_sail_banner', 6.8, 4.2, -124, -Math.PI * 0.12, 1.15, true);
     // GW-M05: Place Zone 3 flanking arches cleanly on clear rotunda floor (zero ledge clipping!)
