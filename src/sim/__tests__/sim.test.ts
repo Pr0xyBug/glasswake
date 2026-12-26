@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+import { KineticCamera } from '../../render/camera';
 import { describe, expect, it } from 'vitest';
 import { EMPTY_INPUT, FIXED_DT, GameSim, TUNING } from '../engine';
 import { applyBossDamage, damagePlayer } from '../player';
@@ -381,4 +383,31 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     expect(reachedZ95).toBe(true);
     expect(simZ2.state.player.dead).toBe(false);
     expect(minZ2Y).toBeGreaterThanOrEqual(1.5);
+  });
+
+  it('GW-G18: follow camera stays clear above aqueduct/salt-basin meshes during kill-plane death & 1.05 s respawn delay', () => {
+    const sim = new GameSim();
+    const kcam = new KineticCamera();
+    const cam = new THREE.PerspectiveCamera(54, 16 / 9, 0.2, 260);
+    // Reproduce exact GW-G18 kill-plane death at (0, -3.54, -79.61) under z2_entry_forward_span / z2_entry_deck
+    sim.state.player.x = 0;
+    sim.state.player.y = -3.54;
+    sim.state.player.z = -79.61;
+    sim.state.player.dead = true;
+    sim.state.player.respawnTimer = 1.05;
+
+    for (let i = 0; i < 65; i++) {
+      kcam.updateGameplay(cam, sim.state, 1 / 60);
+      for (const plat of sim.state.platforms) {
+        const insideXZ =
+          cam.position.x >= plat.minX - 0.5 &&
+          cam.position.x <= plat.maxX + 0.5 &&
+          cam.position.z >= plat.minZ - 0.5 &&
+          cam.position.z <= plat.maxZ + 0.5;
+        if (insideXZ) {
+          expect(cam.position.y).toBeGreaterThanOrEqual(plat.maxY + 1.2);
+        }
+      }
+      expect(cam.position.y).toBeGreaterThanOrEqual(3.8);
+    }
   });

@@ -1,6 +1,44 @@
 import * as THREE from 'three';
-import type { SimState } from '../sim/types';
+import type { Platform, SimState } from '../sim/types';
 import { TUNING } from '../sim/tuning';
+
+const CAM_XZ_MARGIN = 0.7;
+const CAM_BOTTOM_MARGIN = 0.5;
+const CAM_TOP_CLEARANCE = 1.35;
+
+/**
+ * GW-G18: Ensure the follow camera never enters any platform/aqueduct AABB or sits
+ * buried inside overhead stone/salt geometry (especially during kill-plane falls &
+ * the 1.05 s beacon respawn delay).
+ */
+export function clampCameraClearOfPlatforms(
+  pos: THREE.Vector3,
+  platforms: readonly Platform[],
+  playerDead: boolean,
+  playerY: number,
+): void {
+  const belowBasin = playerDead || playerY < -2.6;
+  let floorY = belowBasin ? 4.2 : -Infinity;
+
+  for (const plat of platforms) {
+    if (
+      pos.x >= plat.minX - CAM_XZ_MARGIN &&
+      pos.x <= plat.maxX + CAM_XZ_MARGIN &&
+      pos.z >= plat.minZ - CAM_XZ_MARGIN &&
+      pos.z <= plat.maxZ + CAM_XZ_MARGIN
+    ) {
+      if (belowBasin) {
+        floorY = Math.max(floorY, plat.maxY + 2.2);
+      } else if (pos.y >= plat.minY - CAM_BOTTOM_MARGIN && pos.y < plat.maxY + CAM_TOP_CLEARANCE) {
+        floorY = Math.max(floorY, plat.maxY + CAM_TOP_CLEARANCE);
+      }
+    }
+  }
+
+  if (pos.y < floorY) {
+    pos.y = floorY;
+  }
+}
 
 export class KineticCamera {
   public yaw = 0;
@@ -23,6 +61,7 @@ export class KineticCamera {
     const p = state.player;
     this.yaw = 0;
     this.currentPos.set(p.x, p.y + 3.8, p.z + 8.6);
+    clampCameraClearOfPlatforms(this.currentPos, state.platforms, p.dead, p.y);
     this.currentLook.set(p.x, p.y + 1.6, p.z - 2.0);
   }
 
@@ -53,8 +92,8 @@ export class KineticCamera {
     camera.updateProjectionMatrix();
 
     // Directional velocity look-ahead
-    const lookAheadX = p.vx * 0.14;
-    const lookAheadZ = p.vz * 0.14;
+    const lookAheadX = p.dead ? 0 : p.vx * 0.14;
+    const lookAheadZ = p.dead ? 0 : p.vz * 0.14;
 
     // Gentle Boss Intro / active boss soft-framing
     let bossBiasX = 0;
@@ -75,15 +114,18 @@ export class KineticCamera {
       p.y + height + Math.sin(this.pitch) * dist * 0.65,
       p.z + cosY * dist * Math.cos(this.pitch) + lookAheadZ * 0.3,
     );
+    clampCameraClearOfPlatforms(desiredPos, state.platforms, p.dead, p.y);
 
+    const lookY = p.dead || p.y < -2.6 ? Math.max(1.2, p.y + 3.2) : p.y + 1.55;
     const desiredLook = new THREE.Vector3(
       p.x + lookAheadX + bossBiasX,
-      p.y + 1.55,
+      lookY,
       p.z + lookAheadZ + bossBiasZ - 1.2,
     );
 
     const smooth = Math.min(1, dt * 12);
     this.currentPos.lerp(desiredPos, smooth);
+    clampCameraClearOfPlatforms(this.currentPos, state.platforms, p.dead, p.y);
     this.currentLook.lerp(desiredLook, smooth);
 
     // Screen shake decay
@@ -98,7 +140,11 @@ export class KineticCamera {
       this.shakeIntensity = 0;
     }
 
-    camera.position.set(this.currentPos.x + sx, this.currentPos.y + sy, this.currentPos.z);
+    const finalY = this.currentPos.y + sy;
+    const finalPos = new THREE.Vector3(this.currentPos.x + sx, finalY, this.currentPos.z);
+    clampCameraClearOfPlatforms(finalPos, state.platforms, p.dead, p.y);
+
+    camera.position.copy(finalPos);
     camera.lookAt(this.currentLook.x, this.currentLook.y, this.currentLook.z);
   }
 }
