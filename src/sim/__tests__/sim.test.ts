@@ -298,7 +298,7 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
   });
 
 
-  it('GW-QA-R3-01: walking straight forward from Tamsin at x=-4 from z=-10 to z=-80 stays on the raised deck', () => {
+  it('GW-QA-R3-01 + GW-QA-R4-01: walking straight forward from Tamsin at x=-4 from z=-10 through z=-95 stays on the raised decks', () => {
     const sim = new GameSim();
     sim.state.player.x = -4.0;
     sim.state.player.y = 0.0;
@@ -306,13 +306,16 @@ describe('GLASSWAKE 120 Hz Deterministic Simulation', () => {
     for (const c of sim.state.curtains) c.shattered = true;
     let minY = sim.state.player.y;
     let reached = false;
-    for (let i = 0; i < 2400; i++) {
+    let passedZ80 = false;
+    for (let i = 0; i < 3600; i++) {
       sim.stepFixed({ ...EMPTY_INPUT, moveZ: 1 });
       const p = sim.state.player;
       p.x = -4.0;
       minY = Math.min(minY, p.y);
-      if (p.z <= -80) { reached = true; break; }
+      if (p.z <= -80 && p.y >= 1.5) passedZ80 = true;
+      if (p.z <= -95) { reached = true; break; }
     }
+    expect(passedZ80).toBe(true);
     expect(reached).toBe(true);
     expect(sim.state.player.dead).toBe(false);
     expect(minY).toBeGreaterThanOrEqual(0);

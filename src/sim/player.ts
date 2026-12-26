@@ -220,6 +220,7 @@ export function stepPlayer(state: SimState, input: InputState, dt: number, event
   // Mend (Heal) — hold 0.95 s, spend 3 Resonance -> +1 Glass Pip
   const canMend = p.grounded && p.hp < p.maxHp && p.resonance >= TUNING.MEND_COST && p.surgeTimer === 0 && p.attackTimer === 0;
   if (input.mendHeld && canMend && wishMag < 0.25) {
+    if (!p.mending) events.push({ type: 'mend_charge', x: p.x, y: p.y + 1.0, z: p.z });
     p.mending = true;
     p.mendTimer += dt;
     if (p.mendTimer >= TUNING.MEND_HOLD) {
@@ -326,11 +327,13 @@ export function stepPlayer(state: SimState, input: InputState, dt: number, event
       p.coyoteTimer = 0;
       p.jumpBufferTimer = 0;
       state.onboarding.jumped = true;
+      events.push({ type: 'jump', x: p.x, y: p.y, z: p.z });
     } else if (p.airJumpAvailable) {
       p.vy = TUNING.AIR_JUMP_SPEED;
       p.airJumpAvailable = false;
       p.jumpBufferTimer = 0;
       state.onboarding.jumped = true;
+      events.push({ type: 'jump', x: p.x, y: p.y, z: p.z });
     }
   }
 
@@ -397,6 +400,7 @@ export function stepPlayer(state: SimState, input: InputState, dt: number, event
 
   // Platform collision & 0.55 m ledge-mantle assist
   const wasGrounded = p.grounded;
+  const impactVy = p.vy;
   p.grounded = false;
   resolvePlatforms(p, state.platforms, prevY);
 
@@ -407,6 +411,9 @@ export function stepPlayer(state: SimState, input: InputState, dt: number, event
       // Landing refunds Surge & resets air chain
       refundSurge(p);
       p.airChainCount = 0;
+      // AUD-R1-05: landing foley — heavy when the downward impact speed exceeds ~16 m/s (high falls).
+      const impactSpeed = Math.max(0, -impactVy);
+      events.push({ type: 'land', heavy: impactSpeed >= 16.0, impactSpeed, x: p.x, y: p.y, z: p.z });
       events.push({ type: 'footstep', surface: p.surface, x: p.x, y: p.y, z: p.z });
     }
   }
@@ -648,6 +655,10 @@ function processBladeHits(state: SimState, events: SimEvent[]): void {
     e.hp -= dmg * mult;
     e.hitFlash = 0.16;
     events.push({ type: 'hit_spark', x: e.x, y: e.y + 1.0, z: e.z, color: 'amber' });
+    // AUD-R1-05: 3rd-combo finisher or deflect-counter (staggered target) lands as a heavy hit.
+    if (p.comboStep === 3 || e.staggerTimer > 0) {
+      events.push({ type: 'hit_heavy', x: e.x, y: e.y + 1.0, z: e.z });
+    }
 
     if (e.hp <= 0) {
       e.alive = false;
@@ -669,6 +680,9 @@ function processBladeHits(state: SimState, events: SimEvent[]): void {
       p.attackHitIds.push(b.id);
       p.resonance = Math.min(p.maxResonance, p.resonance + 1);
       applyBossDamage(state, dmg, b.x, b.y + 2.0, b.z, events);
+      if (p.comboStep === 3 || b.staggerTimer > 0) {
+        events.push({ type: 'hit_heavy', x: b.x, y: b.y + 2.0, z: b.z });
+      }
       if (!b.defeated && b.aiState !== 'phase_break') {
         triggerHitStop(state, events, 'blade_hit', b.x, b.y + 2.0, b.z);
       }

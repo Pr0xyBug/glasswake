@@ -1,6 +1,129 @@
 import type { SimEvent, SimState } from '../sim/types';
 import type { AssetManifest } from '../render/assets';
 
+// ---------------------------------------------------------------------------
+// Pure helpers (AUD-R1-01 / 04 / 07 / 09 / 10) — exported for Vitest.
+// ---------------------------------------------------------------------------
+
+export const AUDIO_SETTINGS_KEY = 'glasswake_audio_v1';
+
+export interface AudioSettings {
+  master: number;
+  music: number;
+  sfx: number;
+  muted: boolean;
+}
+
+export const DEFAULT_AUDIO_SETTINGS: AudioSettings = { master: 0.8, music: 0.7, sfx: 0.85, muted: false };
+
+function clamp01(v: unknown, fallback: number): number {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+/** AUD-R1-10: perceptual (quadratic) slider taper. 0 -> 0, 1 -> 1. */
+export function perceptualGain(v: number): number {
+  const x = clamp01(v, 0);
+  return x * x;
+}
+
+/** AUD-R1-04: read persisted settings with safe defaults for fresh / corrupt storage. */
+export function loadAudioSettings(storage?: Pick<Storage, 'getItem'> | null): AudioSettings {
+  const out: AudioSettings = { ...DEFAULT_AUDIO_SETTINGS };
+  try {
+    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+    const raw = store?.getItem(AUDIO_SETTINGS_KEY);
+    if (!raw) return out;
+    const parsed = JSON.parse(raw) as Partial<AudioSettings> | null;
+    if (!parsed || typeof parsed !== 'object') return out;
+    out.master = clamp01(parsed.master, out.master);
+    out.music = clamp01(parsed.music, out.music);
+    out.sfx = clamp01(parsed.sfx, out.sfx);
+    out.muted = typeof parsed.muted === 'boolean' ? parsed.muted : false;
+  } catch {
+    // Corrupt JSON or blocked storage -> defaults
+  }
+  return out;
+}
+
+export function saveAudioSettings(settings: AudioSettings, storage?: Pick<Storage, 'setItem'> | null): void {
+  try {
+    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+    store?.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore quota / privacy errors
+  }
+}
+
+/**
+ * AUD-R1-01: decide what switchLoopMusic should do.
+ * - 'noop'  : requested key already playing (or intentionally silent already)
+ * - 'defer' : buffer not decoded yet or context not running -> remember pendingMusicKey
+ * - 'start' : fade old loop and start requested key
+ * - 'silence': fade to silence (key === '')
+ */
+export function decideMusicSwitch(args: {
+  currentKey: string;
+  currentPlaying: boolean;
+  requested: string;
+  bufferReady: boolean;
+  ctxRunning: boolean;
+}): 'noop' | 'defer' | 'start' | 'silence' {
+  const { currentKey, currentPlaying, requested, bufferReady, ctxRunning } = args;
+  if (requested === '') {
+    if (currentKey === '' && !currentPlaying) return 'noop';
+    return ctxRunning ? 'silence' : 'defer';
+  }
+  if (currentKey === requested && currentPlaying) return 'noop';
+  if (!ctxRunning || !bufferReady) return 'defer';
+  return 'start';
+}
+
+/** AUD-R1-07: anti-repeat variant pick — never the same index twice in a row when length >= 2. */
+export function pickVariantIndex(length: number, lastIndex: number, rand: () => number = Math.random): number {
+  if (length <= 1) return 0;
+  if (lastIndex < 0 || lastIndex >= length) return Math.min(length - 1, Math.floor(rand() * length));
+  // Pick uniformly among the other length-1 variants.
+  const r = Math.min(length - 2, Math.floor(rand() * (length - 1)));
+  return r >= lastIndex ? r + 1 : r;
+}
+
+/** AUD-R1-07: subtle micro-variation ranges. */
+export const MICRO_RATE_RANGE = 0.04; // +/-4%
+export const MICRO_GAIN_DB = 0.8; // +/-0.8 dB
+export function microVariation(rand: () => number = Math.random): { rate: number; gain: number } {
+  const rate = 1 + (rand() * 2 - 1) * MICRO_RATE_RANGE;
+  const db = (rand() * 2 - 1) * MICRO_GAIN_DB;
+  return { rate, gain: Math.pow(10, db / 20) };
+}
+
+/** Pitch-sensitive musical cues keep authored pitch (Snap-Vault D-Dorian ladder, buoy bells, UI chimes). */
+const PITCH_LOCKED_GROUPS = new Set(['snapvault', 'buoy_bell_strike', 'ui_confirm', 'beacon_ignite', 'mend_complete']);
+
+export type AudioTier = 0 | 1 | 2 | 3;
+
+const TIER0_SFX = new Set(['ui_click', 'ui_hover', 'ui_confirm', 'ui_back', 'ui_pause']);
+const TIER2_SFX = new Set<string>([]);
+const TIER3_SFX = new Set(['boss_wake', 'hit_boss_phase']);
+
+/** AUD-R1-09: classify a manifest audio URL into a preload tier. */
+export function tierForAudioUrl(kind: 'music' | 'ambience' | 'sfx', key: string): AudioTier {
+  if (kind === 'music') {
+    if (key === 'title') return 0;
+    if (key === 'zone1_vista') return 1;
+    if (key === 'zone2_aqueduct') return 2;
+    return 3; // boss_p1/p2/p3/boss_victory
+  }
+  if (kind === 'ambience') return 1;
+  if (TIER0_SFX.has(key)) return 0;
+  if (TIER2_SFX.has(key)) return 2;
+  if (TIER3_SFX.has(key)) return 3;
+  return 1;
+}
+
+const PRELOAD_CONCURRENCY = 4;
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -11,19 +134,30 @@ export class AudioManager {
   private uiBus: GainNode | null = null;
   private pauseFilter: BiquadFilterNode | null = null;
 
-  private masterVol = 0.8;
-  private musicVol = 0.7;
-  private sfxVol = 0.85;
+  private masterVol = DEFAULT_AUDIO_SETTINGS.master;
+  private musicVol = DEFAULT_AUDIO_SETTINGS.music;
+  private sfxVol = DEFAULT_AUDIO_SETTINGS.sfx;
+  private muted = false;
   private unlocked = false;
   private manifest: AssetManifest | null = null;
 
   private buffers = new Map<string, AudioBuffer>();
-  private loadingUrls = new Set<string>();
+  private inflight = new Map<string, Promise<AudioBuffer | null>>();
+
+  // AUD-R1-09 tiered preload queue
+  private tierUrls: Record<AudioTier, string[]> = { 0: [], 1: [], 2: [], 3: [] };
+  private tierQueued = new Set<string>();
+  private queue: string[] = [];
+  private activeLoads = 0;
+  private highestTierRequested: AudioTier = 0;
+  private runPreloadStarted = false;
 
   // Looping music & ambience nodes
   private ambienceLoops = new Map<string, { src: AudioBufferSourceNode; gain: GainNode }>();
   private currentMusicKey = '';
   private currentMusicNode: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private pendingMusicKey: string | null = null;
+  private pendingMusicFade = 2.0;
 
   // Sample-locked 3-stem Vesper-IX boss score
   private bossStemsActive = false;
@@ -35,16 +169,35 @@ export class AudioManager {
   private bossPhaseApplied = 1;
   private zone1VistaEntered = false;
 
+  // AUD-R1-07 per-group anti-repeat + cooldown state
+  private lastVariant = new Map<string, number>();
+  private lastTriggerMs = new Map<string, number>();
+
+  constructor() {
+    const s = loadAudioSettings();
+    this.masterVol = s.master;
+    this.musicVol = s.music;
+    this.sfxVol = s.sfx;
+    this.muted = s.muted;
+  }
+
+  public getSettings(): AudioSettings {
+    return { master: this.masterVol, music: this.musicVol, sfx: this.sfxVol, muted: this.muted };
+  }
+
   public setManifest(manifest: AssetManifest | null): void {
     this.manifest = manifest;
+    if (manifest) this.buildTiers(manifest);
     if (this.unlocked && manifest) {
-      void this.preloadAll(manifest);
+      this.requestTier(0);
     }
   }
 
   public unlock(): void {
     if (this.unlocked) {
-      if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume().then(() => this.onContextRunning()).catch(() => undefined);
+      }
       return;
     }
     try {
@@ -63,21 +216,21 @@ export class AudioManager {
       this.pauseFilter.frequency.value = 18000;
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.masterVol;
+      this.masterGain.gain.value = this.muted ? 0 : perceptualGain(this.masterVol);
 
       this.musicBus = this.ctx.createGain();
-      this.musicBus.gain.value = this.musicVol;
+      this.musicBus.gain.value = perceptualGain(this.musicVol);
       this.musicDuckGain = this.ctx.createGain();
       this.musicDuckGain.gain.value = 1.0;
 
       this.ambienceBus = this.ctx.createGain();
-      this.ambienceBus.gain.value = this.musicVol * 0.85;
+      this.ambienceBus.gain.value = perceptualGain(this.musicVol) * 0.85;
 
       this.sfxBus = this.ctx.createGain();
-      this.sfxBus.gain.value = this.sfxVol;
+      this.sfxBus.gain.value = perceptualGain(this.sfxVol);
 
       this.uiBus = this.ctx.createGain();
-      this.uiBus.gain.value = this.sfxVol * 0.9;
+      this.uiBus.gain.value = perceptualGain(this.sfxVol) * 0.9;
 
       // Routing: music -> duck -> pauseFilter -> master -> limiter -> destination
       this.musicBus.connect(this.musicDuckGain);
@@ -90,45 +243,138 @@ export class AudioManager {
       limiter.connect(this.ctx.destination);
 
       this.unlocked = true;
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().then(() => this.onContextRunning()).catch(() => undefined);
+      }
       if (this.manifest) {
-        void this.preloadAll(this.manifest);
+        this.requestTier(0);
+        if (this.runPreloadStarted) this.requestTier(this.highestTierRequested < 1 ? 1 : this.highestTierRequested);
       }
     } catch {
       // Fail gracefully in headless browsers
     }
   }
 
-  private async loadBuffer(url: string): Promise<AudioBuffer | null> {
-    if (!this.ctx) return null;
-    const existing = this.buffers.get(url);
-    if (existing) return existing;
-    if (this.loadingUrls.has(url)) return null;
-    this.loadingUrls.add(url);
-    try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const arr = await res.arrayBuffer();
-      const buf = await this.ctx.decodeAudioData(arr);
-      this.buffers.set(url, buf);
-      return buf;
-    } catch {
-      return null;
-    } finally {
-      this.loadingUrls.delete(url);
+  private onContextRunning(): void {
+    this.flushPendingMusic();
+  }
+
+  // -------------------------------------------------------------------------
+  // AUD-R1-09: tiered, concurrency-throttled preloading
+  // -------------------------------------------------------------------------
+
+  private buildTiers(manifest: AssetManifest): void {
+    this.tierUrls = { 0: [], 1: [], 2: [], 3: [] };
+    const add = (kind: 'music' | 'ambience' | 'sfx', key: string, url: string | null) => {
+      if (!url) return;
+      const t = tierForAudioUrl(kind, key);
+      if (!this.tierUrls[t].includes(url)) this.tierUrls[t].push(url);
+    };
+    for (const [k, v] of Object.entries(manifest.audio.music)) add('music', k, v);
+    for (const [k, v] of Object.entries(manifest.audio.ambience)) add('ambience', k, v);
+    for (const [k, v] of Object.entries(manifest.audio.sfx)) {
+      if (Array.isArray(v)) for (const u of v) add('sfx', k, u);
+      else add('sfx', k, v);
     }
   }
 
-  private async preloadAll(manifest: AssetManifest): Promise<void> {
-    const urls: string[] = [];
-    for (const v of Object.values(manifest.audio.ambience)) if (v) urls.push(v);
-    for (const v of Object.values(manifest.audio.music)) if (v) urls.push(v);
-    for (const v of Object.values(manifest.audio.sfx)) {
-      if (Array.isArray(v)) urls.push(...v);
-      else if (v) urls.push(v);
+  /** Queue every tier up to and including `tier` (idempotent). */
+  public requestTier(tier: AudioTier): void {
+    if (!this.manifest || !this.ctx) return;
+    if (tier > this.highestTierRequested) this.highestTierRequested = tier;
+    for (let t = 0 as AudioTier; t <= tier; t = (t + 1) as AudioTier) {
+      for (const url of this.tierUrls[t]) {
+        if (this.buffers.has(url) || this.tierQueued.has(url)) continue;
+        this.tierQueued.add(url);
+        this.queue.push(url);
+      }
     }
-    // Load ambience & core SFX in parallel batches
-    await Promise.all(urls.map((u) => this.loadBuffer(u)));
+    this.pumpQueue();
+  }
+
+  /** Called on Start Run / Continue: Tier 1 now, then Tier 2 and Tier 3 stream in the background. */
+  public beginRunPreload(): void {
+    this.runPreloadStarted = true;
+    if (!this.unlocked || !this.manifest) return;
+    this.requestTier(1);
+  }
+
+  /** Called on zone entry so later-zone audio is guaranteed loaded even if background streaming lagged. */
+  public onZoneEntered(zone: number): void {
+    if (!this.unlocked) return;
+    if (zone >= 3) this.requestTier(3);
+    else if (zone === 2) this.requestTier(2);
+  }
+
+  private pumpQueue(): void {
+    while (this.activeLoads < PRELOAD_CONCURRENCY && this.queue.length > 0) {
+      const url = this.queue.shift()!;
+      if (this.buffers.has(url)) continue;
+      this.activeLoads++;
+      void this.loadBuffer(url).finally(() => {
+        this.activeLoads--;
+        this.onBufferReady();
+        if (this.queue.length === 0 && this.activeLoads === 0) this.onTierQueueDrained();
+        this.pumpQueue();
+      });
+    }
+  }
+
+  private onTierQueueDrained(): void {
+    // Background-stream the next tier after the current one finishes.
+    if (!this.runPreloadStarted) return;
+    if (this.highestTierRequested < 3) {
+      const next = (this.highestTierRequested + 1) as AudioTier;
+      // Small delay keeps Tier 1 decode off the critical Start Run frames.
+      setTimeout(() => {
+        if (this.highestTierRequested < next) this.requestTier(next);
+      }, next === 2 ? 600 : 1500);
+    }
+  }
+
+  private loadBuffer(url: string): Promise<AudioBuffer | null> {
+    if (!this.ctx) return Promise.resolve(null);
+    const existing = this.buffers.get(url);
+    if (existing) return Promise.resolve(existing);
+    const pending = this.inflight.get(url);
+    if (pending) return pending;
+    const ctx = this.ctx;
+    const p = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const arr = await res.arrayBuffer();
+        const buf = await ctx.decodeAudioData(arr);
+        this.buffers.set(url, buf);
+        return buf;
+      } catch {
+        return null;
+      } finally {
+        this.inflight.delete(url);
+      }
+    })();
+    this.inflight.set(url, p);
+    return p;
+  }
+
+  /** On-demand decode for anything requested before its tier finished. */
+  private requestOnDemand(url: string): void {
+    if (this.buffers.has(url) || !this.ctx) return;
+    // Prioritize: move to front of queue if queued, else load immediately.
+    const qi = this.queue.indexOf(url);
+    if (qi > 0) {
+      this.queue.splice(qi, 1);
+      this.queue.unshift(url);
+      return;
+    }
+    if (qi === 0) return;
+    this.tierQueued.add(url);
+    void this.loadBuffer(url).then(() => this.onBufferReady());
+  }
+
+  private onBufferReady(): void {
     this.ensureAmbienceRunning();
+    this.flushPendingMusic();
   }
 
   private ensureAmbienceRunning(): void {
@@ -149,15 +395,39 @@ export class AudioManager {
     }
   }
 
-  public setVolumes(master: number, music: number, sfx: number): void {
-    this.masterVol = master;
-    this.musicVol = music;
-    this.sfxVol = sfx;
-    if (this.masterGain) this.masterGain.gain.value = master;
-    if (this.musicBus) this.musicBus.gain.value = music;
-    if (this.ambienceBus) this.ambienceBus.gain.value = music * 0.85;
-    if (this.sfxBus) this.sfxBus.gain.value = sfx;
-    if (this.uiBus) this.uiBus.gain.value = sfx * 0.9;
+  // -------------------------------------------------------------------------
+  // AUD-R1-04 / AUD-R1-10: volumes, mute, persistence
+  // -------------------------------------------------------------------------
+
+  public setVolumes(master: number, music: number, sfx: number, muted?: boolean): void {
+    this.masterVol = clamp01(master, this.masterVol);
+    this.musicVol = clamp01(music, this.musicVol);
+    this.sfxVol = clamp01(sfx, this.sfxVol);
+    if (typeof muted === 'boolean') this.muted = muted;
+    this.applyVolumes();
+    saveAudioSettings(this.getSettings());
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    this.applyVolumes();
+    saveAudioSettings(this.getSettings());
+  }
+
+  private applyVolumes(): void {
+    const ctx = this.ctx;
+    const smooth = (node: GainNode | null, target: number) => {
+      if (!node) return;
+      if (ctx) node.gain.setTargetAtTime(target, ctx.currentTime, 0.02);
+      else node.gain.value = target;
+    };
+    smooth(this.masterGain, this.muted ? 0 : perceptualGain(this.masterVol));
+    const music = perceptualGain(this.musicVol);
+    smooth(this.musicBus, music);
+    smooth(this.ambienceBus, music * 0.85);
+    const sfx = perceptualGain(this.sfxVol);
+    smooth(this.sfxBus, sfx);
+    smooth(this.uiBus, sfx * 0.9);
   }
 
   public setPaused(paused: boolean): void {
@@ -180,26 +450,42 @@ export class AudioManager {
     this.musicDuckGain.gain.setTargetAtTime(1.0, now + 0.15, 0.12);
   }
 
+  // -------------------------------------------------------------------------
+  // AUD-R1-01: music switching with pending-key recovery
+  // -------------------------------------------------------------------------
+
   private switchLoopMusic(key: string, fadeSec = 2.0): void {
-    if (this.currentMusicKey === key) return;
     if (!this.ctx || !this.musicBus || !this.manifest) return;
-    const now = this.ctx.currentTime;
+    const url = key ? this.manifest.audio.music[key] : null;
+    if (key && !url) return;
+    const buf = url ? this.buffers.get(url) ?? null : null;
+    const decision = decideMusicSwitch({
+      currentKey: this.currentMusicKey,
+      currentPlaying: this.currentMusicNode !== null,
+      requested: key,
+      bufferReady: !key || buf !== null,
+      ctxRunning: this.ctx.state === 'running',
+    });
 
-    if (this.currentMusicNode) {
-      const old = this.currentMusicNode;
-      old.gain.gain.setTargetAtTime(0.0001, now, Math.max(0.05, fadeSec * 0.25));
-      setTimeout(() => {
-        try { old.src.stop(); } catch { /* ignore */ }
-      }, Math.round(fadeSec * 1000) + 100);
-      this.currentMusicNode = null;
+    if (decision === 'noop') {
+      if (this.pendingMusicKey === key) this.pendingMusicKey = null;
+      return;
     }
-    this.currentMusicKey = key;
-    if (!key) return;
+    if (decision === 'defer') {
+      this.pendingMusicKey = key;
+      this.pendingMusicFade = fadeSec;
+      if (url && !buf) this.requestOnDemand(url);
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().then(() => this.onContextRunning()).catch(() => undefined);
+      }
+      return;
+    }
 
-    const url = this.manifest.audio.music[key];
-    if (!url) return;
-    const buf = this.buffers.get(url);
-    if (!buf) return;
+    this.pendingMusicKey = null;
+    const now = this.ctx.currentTime;
+    this.fadeOutCurrentMusic(now, fadeSec);
+    this.currentMusicKey = key;
+    if (decision === 'silence' || !buf) return;
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -213,16 +499,79 @@ export class AudioManager {
     this.currentMusicNode = { src, gain };
   }
 
+  private fadeOutCurrentMusic(now: number, fadeSec: number): void {
+    if (!this.currentMusicNode) return;
+    const old = this.currentMusicNode;
+    old.gain.gain.setTargetAtTime(0.0001, now, Math.max(0.05, fadeSec * 0.25));
+    setTimeout(() => {
+      try { old.src.stop(); } catch { /* ignore */ }
+      try { old.src.disconnect(); old.gain.disconnect(); } catch { /* ignore */ }
+    }, Math.round(fadeSec * 1000) + 100);
+    this.currentMusicNode = null;
+  }
+
+  /** Start the deferred music request once its buffer is decoded and the context is running. */
+  private flushPendingMusic(): void {
+    if (this.pendingMusicKey === null) return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.manifest) return;
+    const key = this.pendingMusicKey;
+    if (key) {
+      const url = this.manifest.audio.music[key];
+      if (!url || !this.buffers.get(url)) return;
+    }
+    this.switchLoopMusic(key, this.pendingMusicFade);
+  }
+
+  // -------------------------------------------------------------------------
+  // AUD-R1-02: boss stem cleanup
+  // -------------------------------------------------------------------------
+
+  /** Stop & disconnect all 3 Vesper-IX stems and reset per-run music state. */
+  public resetRunAudio(): void {
+    this.stopBossStemsOnly();
+    this.zone1VistaEntered = false;
+  }
+
+  private stopBossStemsOnly(): void {
+    if (this.bossStems) {
+      for (const s of [this.bossStems.p1, this.bossStems.p2, this.bossStems.p3]) {
+        try { s.src.stop(); } catch { /* ignore */ }
+        try { s.src.disconnect(); s.gain.disconnect(); } catch { /* ignore */ }
+      }
+      this.bossStems = null;
+    }
+    this.bossStemsActive = false;
+    this.bossPhaseApplied = 1;
+  }
+
+  /** Debug/QA snapshot of active music sources. */
+  public getMusicDebug(): { currentMusicKey: string; pendingMusicKey: string | null; bossStemsActive: boolean; bossStemCount: number; zone1VistaEntered: boolean; decodedCount: number; titleMusicPlaying: boolean } {
+    return {
+      currentMusicKey: this.currentMusicKey,
+      pendingMusicKey: this.pendingMusicKey,
+      bossStemsActive: this.bossStemsActive,
+      bossStemCount: this.bossStems ? 3 : 0,
+      zone1VistaEntered: this.zone1VistaEntered,
+      decodedCount: this.buffers.size,
+      titleMusicPlaying: this.currentMusicKey === 'title' && this.currentMusicNode !== null,
+    };
+  }
+
   private startSampleLockedBossStems(): void {
     if (this.bossStemsActive || !this.ctx || !this.musicBus || !this.manifest) return;
+    if (this.ctx.state !== 'running') return;
     const u1 = this.manifest.audio.music.boss_p1;
     const u2 = this.manifest.audio.music.boss_p2;
     const u3 = this.manifest.audio.music.boss_p3;
     const b1 = u1 ? this.buffers.get(u1) : null;
     const b2 = u2 ? this.buffers.get(u2) : null;
     const b3 = u3 ? this.buffers.get(u3) : null;
-    if (!b1 || !b2 || !b3) return;
+    if (!b1 || !b2 || !b3) {
+      for (const u of [u1, u2, u3]) if (u) this.requestOnDemand(u);
+      return;
+    }
 
+    this.pendingMusicKey = null;
     this.switchLoopMusic('', 0.25);
 
     // Start ALL 3 boss stems at the exact same AudioContext.currentTime for 100% sample-locked sync!
@@ -249,17 +598,11 @@ export class AudioManager {
   }
 
   private hardStopBossStemsAndPlayVictory(): void {
-    if (this.bossStems) {
-      // Zero fade-out hard stop so mus_boss_victory's 0.42s dead-silence hits cleanly!
-      for (const s of [this.bossStems.p1, this.bossStems.p2, this.bossStems.p3]) {
-        try { s.src.stop(); } catch { /* ignore */ }
-      }
-      this.bossStems = null;
-    }
-    this.bossStemsActive = false;
+    this.stopBossStemsOnly();
 
     if (this.ctx && this.musicBus && this.manifest?.audio.music.boss_victory) {
-      const buf = this.buffers.get(this.manifest.audio.music.boss_victory);
+      const url = this.manifest.audio.music.boss_victory;
+      const buf = this.buffers.get(url);
       if (buf) {
         const src = this.ctx.createBufferSource();
         src.buffer = buf;
@@ -268,6 +611,8 @@ export class AudioManager {
         src.connect(g);
         g.connect(this.musicBus);
         src.start();
+      } else {
+        this.requestOnDemand(url);
       }
     }
   }
@@ -275,6 +620,7 @@ export class AudioManager {
   public updateAmbience(state: SimState, isTitleMode = false): void {
     if (!this.ctx || !this.unlocked) return;
     this.ensureAmbienceRunning();
+    this.flushPendingMusic();
     const now = this.ctx.currentTime;
 
     // Modulate wind_coastal gain with 6-8s wind-gust cycle
@@ -291,20 +637,32 @@ export class AudioManager {
     if (basin) basin.gain.gain.setTargetAtTime(state.zone === 3 ? 0.34 : 0.16, now, 0.3);
 
     if (isTitleMode) {
+      // AUD-R1-02: boss stems must never leak over the Title screen.
+      if (this.bossStemsActive || this.bossStems) this.stopBossStemsOnly();
       this.switchLoopMusic('title', 1.8);
       return;
     }
 
     // Zone 3 Vesper-IX sample-locked 3-stem boss score
-    if (state.boss.active && !state.boss.defeated) {
+    if (state.zone === 3 && state.boss.active && !state.boss.defeated) {
       this.startSampleLockedBossStems();
       if (this.bossStems && state.boss.phase !== this.bossPhaseApplied) {
         this.bossPhaseApplied = state.boss.phase;
-        if (state.boss.phase >= 2) this.bossStems.p2.gain.gain.linearRampToValueAtTime(0.85, now + 1.2);
-        if (state.boss.phase >= 3) this.bossStems.p3.gain.gain.linearRampToValueAtTime(0.85, now + 1.2);
+        // AUD-R1-06: anchor the ramp at the current value so P2/P3 swell over 1.2 s.
+        const swell = (param: AudioParam) => {
+          if (param.value >= 0.849) return;
+          param.cancelScheduledValues(now);
+          param.setValueAtTime(param.value, now);
+          param.linearRampToValueAtTime(0.85, now + 1.2);
+        };
+        if (state.boss.phase >= 2) swell(this.bossStems.p2.gain.gain);
+        if (state.boss.phase >= 3) swell(this.bossStems.p3.gain.gain);
       }
       return;
     }
+
+    // AUD-R1-02: outside an active boss fight, make sure no stem survives.
+    if (this.bossStemsActive || this.bossStems) this.stopBossStemsOnly();
 
     // Zone 1 Deliberate Silence -> fade in vista motif at first overlook (z < -18)
     if (state.zone === 1) {
@@ -312,12 +670,20 @@ export class AudioManager {
       if (this.zone1VistaEntered) this.switchLoopMusic('zone1_vista', 2.5);
       else this.switchLoopMusic('', 1.2);
     } else if (state.zone === 2) {
+      this.onZoneEntered(2);
       this.switchLoopMusic('zone2_aqueduct', 1.8);
-    } else if (state.zone === 3 && !state.boss.active && !state.boss.defeated) {
-      // Silent tension on arena entry until Vesper-IX wakes!
-      this.switchLoopMusic('', 1.0);
+    } else if (state.zone === 3) {
+      this.onZoneEntered(3);
+      if (!state.boss.active && !state.boss.defeated) {
+        // Silent tension on arena entry until Vesper-IX wakes!
+        this.switchLoopMusic('', 1.0);
+      }
     }
   }
+
+  // -------------------------------------------------------------------------
+  // AUD-R1-07: anti-repeat, micro-variation, cooldowns
+  // -------------------------------------------------------------------------
 
   private playSfxGroup(group: string, index = -1, isUi = false, vol = 0.85): boolean {
     if (!this.ctx || !this.manifest) return false;
@@ -325,13 +691,37 @@ export class AudioManager {
     if (!entry) return false;
     const arr = Array.isArray(entry) ? entry : [entry];
     if (arr.length === 0) return false;
-    const pick = index >= 0 ? arr[Math.min(index, arr.length - 1)] : arr[Math.floor(Math.random() * arr.length)];
+
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const cooldown = group === 'ui_hover' ? 70 : group.startsWith('step_') ? 45 : 60;
+    const last = this.lastTriggerMs.get(group);
+    if (last !== undefined && nowMs - last < cooldown) {
+      // Swallow rapid stacked triggers (report success so callers don't fire fallback tones).
+      return true;
+    }
+
+    let pickIdx: number;
+    if (index >= 0) {
+      pickIdx = Math.min(index, arr.length - 1);
+    } else {
+      pickIdx = pickVariantIndex(arr.length, this.lastVariant.get(group) ?? -1);
+    }
+    const pick = arr[pickIdx];
     const buf = this.buffers.get(pick);
-    if (!buf) return false;
+    if (!buf) {
+      this.requestOnDemand(pick);
+      return false;
+    }
+    this.lastTriggerMs.set(group, nowMs);
+    if (index < 0) this.lastVariant.set(group, pickIdx);
+
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
-    g.gain.value = vol;
+    const mv = microVariation();
+    if (!PITCH_LOCKED_GROUPS.has(group) && index < 0) src.playbackRate.value = mv.rate;
+    else if (!PITCH_LOCKED_GROUPS.has(group)) src.playbackRate.value = 1 + (mv.rate - 1) * 0.5;
+    g.gain.value = vol * mv.gain;
     src.connect(g);
     g.connect(isUi && this.uiBus ? this.uiBus : this.sfxBus!);
     src.start();
@@ -360,6 +750,23 @@ export class AudioManager {
           break;
         case 'hit_spark':
           if (ev.color === 'amber') this.playSfxGroup('hit_light', -1, false, 0.65);
+          break;
+        case 'hit_heavy':
+          this.playSfxGroup('hit_heavy', -1, false, 0.95);
+          break;
+        case 'telegraph':
+          if (ev.color === 'gold') this.playSfxGroup('tell_gold', -1, false, 0.9);
+          else this.playSfxGroup('tell_red', -1, false, 0.95);
+          break;
+        case 'jump':
+          this.playSfxGroup('jump', -1, false, 0.7);
+          break;
+        case 'land':
+          if (ev.heavy) this.playSfxGroup('land_heavy', -1, false, 0.9);
+          else this.playSfxGroup('land_light', -1, false, 0.7);
+          break;
+        case 'mend_charge':
+          this.playSfxGroup('mend_charge', -1, false, 0.8);
           break;
         case 'kill_burst':
           this.playSfxGroup('hit_kill', -1, false, 0.9);
@@ -406,16 +813,6 @@ export class AudioManager {
           break;
       }
     }
-  }
-
-  private stopBossStemsOnly(): void {
-    if (this.bossStems) {
-      for (const s of [this.bossStems.p1, this.bossStems.p2, this.bossStems.p3]) {
-        try { s.src.stop(); } catch { /* ignore */ }
-      }
-      this.bossStems = null;
-    }
-    this.bossStemsActive = false;
   }
 
   private fallbackTone(startFreq: number, endFreq: number, dur: number): void {

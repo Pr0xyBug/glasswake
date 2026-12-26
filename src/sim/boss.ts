@@ -82,6 +82,9 @@ export function stepBoss(state: SimState, dt: number, events: SimEvent[]): void 
       b.telegraph = b.attackKind === 'gold_flail' || b.attackKind === 'sweep' ? 'gold' : 'red';
       b.aiTimer = Math.max(TUNING.TELEGRAPH_MIN, b.phase === 3 ? 0.58 : 0.72);
     }
+    if (b.aiState === 'windup' && (b.telegraph === 'gold' || b.telegraph === 'red')) {
+      events.push({ type: 'telegraph', color: b.telegraph, source: 'boss', x: b.x, y: b.y + 2.5, z: b.z });
+    }
   } else if (b.aiState === 'windup') {
     if (b.aiTimer <= 0) {
       b.aiState = 'attack';

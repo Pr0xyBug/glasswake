@@ -275,7 +275,12 @@ export type SimEvent =
   | { type: 'boss_phase'; phase: 2 | 3; x: number; y: number; z: number }
   | { type: 'boss_defeated'; x: number; y: number; z: number }
   | { type: 'dialogue'; speaker: string; lines: string[] }
-  | { type: 'footstep'; surface: SurfaceType; x: number; y: number; z: number };
+  | { type: 'footstep'; surface: SurfaceType; x: number; y: number; z: number }
+  | { type: 'telegraph'; color: 'gold' | 'red'; source: 'enemy' | 'boss'; x: number; y: number; z: number }
+  | { type: 'hit_heavy'; x: number; y: number; z: number }
+  | { type: 'jump'; x: number; y: number; z: number }
+  | { type: 'land'; heavy: boolean; impactSpeed: number; x: number; y: number; z: number }
+  | { type: 'mend_charge'; x: number; y: number; z: number };
 
 export interface StoryFlags {
   talkedTamsinOnce: boolean;

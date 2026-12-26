@@ -1,17 +1,18 @@
 import type { SimState } from '../sim/types';
 import type { InputManager } from './input';
+import { loadAudioSettings } from '../audio/audio';
 
 export interface HudCallbacks {
   onStartNewRun: () => void;
   onContinueRun: () => void;
   onReturnToTitle: () => void;
-  onVolumesChange: (master: number, music: number, sfx: number) => void;
+  onVolumesChange: (master: number, music: number, sfx: number, muted: boolean) => void;
   onSensitivityChange: (sens: number) => void;
   onReducedMotionChange: (reduced: boolean) => void;
   onQualityChange: (q: 'auto' | 'high' | 'mobile') => void;
   onAdvanceDialogue: () => void;
   onPauseChanged: (paused: boolean) => void;
-  onUiSound?: (kind: 'ui_click' | 'ui_confirm' | 'ui_back') => void;
+  onUiSound?: (kind: 'ui_click' | 'ui_hover' | 'ui_confirm' | 'ui_back') => void;
 }
 
 export class HudController {
@@ -24,6 +25,8 @@ export class HudController {
   private masterVol = 0.8;
   private musicVol = 0.7;
   private sfxVol = 0.85;
+  private muted = false;
+  private lastHoverBtn: Element | null = null;
   private sensitivity = 1.0;
   private reducedMotion = false;
   private quality: 'auto' | 'high' | 'mobile' = 'auto';
@@ -55,7 +58,36 @@ export class HudController {
     private cb: HudCallbacks,
   ) {
     this.root = root;
+    // AUD-R1-04: restore persisted audio mix (glasswake_audio_v1) before any UI renders.
+    const saved = loadAudioSettings();
+    this.masterVol = saved.master;
+    this.musicVol = saved.music;
+    this.sfxVol = saved.sfx;
+    this.muted = saved.muted;
     this.buildStaticDom();
+    this.installHoverSounds();
+  }
+
+  private installHoverSounds(): void {
+    // AUD-R1-05: ui_hover on button hover/focus (audio layer applies unlock + cooldown).
+    const hover = (e: Event) => {
+      const t = e.target as Element | null;
+      const btn = t && typeof t.closest === 'function' ? t.closest('button, select') : null;
+      if (!btn) return;
+      if (e.type === 'pointerover') {
+        const from = (e as PointerEvent).relatedTarget as Node | null;
+        if (from && btn.contains(from)) return;
+      }
+      if (btn === this.lastHoverBtn) return;
+      this.lastHoverBtn = btn;
+      this.cb.onUiSound?.('ui_hover');
+    };
+    this.root.addEventListener('pointerover', hover);
+    this.root.addEventListener('focusin', hover);
+    this.root.addEventListener('pointerout', (e) => {
+      const to = (e as PointerEvent).relatedTarget as Node | null;
+      if (this.lastHoverBtn && (!to || !this.lastHoverBtn.contains(to))) this.lastHoverBtn = null;
+    });
   }
 
   private buildStaticDom(): void {
@@ -381,7 +413,7 @@ export class HudController {
       '<div class="modal-backdrop">' +
       '  <div class="modal-card">' +
       '    <h3>' + (this.isTitle ? 'OPTIONS' : 'PAUSED · OPTIONS') + '</h3>' +
-      '    <div class="opt-row"><label>Master Volume</label><input type="range" id="opt-master" min="0" max="1" step="0.05" value="' + this.masterVol + '" /></div>' +
+      '    <div class="opt-row"><label>Master Volume</label><span style="display:inline-flex;align-items:center;gap:8px;"><input type="range" id="opt-master" min="0" max="1" step="0.05" value="' + this.masterVol + '" /><label for="opt-mute" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:12px;cursor:pointer;" title="Mute Audio"><input type="checkbox" id="opt-mute" ' + (this.muted ? 'checked' : '') + ' style="margin:0;accent-color:var(--amber);" />Mute</label></span></div>' +
       '    <div class="opt-row"><label>Music Volume</label><input type="range" id="opt-music" min="0" max="1" step="0.05" value="' + this.musicVol + '" /></div>' +
       '    <div class="opt-row"><label>SFX Volume</label><input type="range" id="opt-sfx" min="0" max="1" step="0.05" value="' + this.sfxVol + '" /></div>' +
       '    <div class="opt-row"><label>Camera Sensitivity</label><input type="range" id="opt-sens" min="0.4" max="2.0" step="0.1" value="' + this.sensitivity + '" /></div>' +
@@ -400,8 +432,13 @@ export class HudController {
       this.masterVol = Number((this.modalHost.querySelector('#opt-master') as HTMLInputElement).value);
       this.musicVol = Number((this.modalHost.querySelector('#opt-music') as HTMLInputElement).value);
       this.sfxVol = Number((this.modalHost.querySelector('#opt-sfx') as HTMLInputElement).value);
-      this.cb.onVolumesChange(this.masterVol, this.musicVol, this.sfxVol);
+      this.cb.onVolumesChange(this.masterVol, this.musicVol, this.sfxVol, this.muted);
     };
+    this.modalHost.querySelector('#opt-mute')!.addEventListener('change', (e) => {
+      this.muted = (e.target as HTMLInputElement).checked;
+      this.cb.onUiSound?.('ui_click');
+      syncVol();
+    });
     this.modalHost.querySelector('#opt-master')!.addEventListener('input', syncVol);
     this.modalHost.querySelector('#opt-music')!.addEventListener('input', syncVol);
     this.modalHost.querySelector('#opt-sfx')!.addEventListener('input', syncVol);

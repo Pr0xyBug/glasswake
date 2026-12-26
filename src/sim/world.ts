@@ -42,6 +42,9 @@ export function createWorldPlatforms(): Platform[] {
     { id: 'z2_salt_basin', zone: 2, minX: -24, maxX: 24, minY: -4.2, maxY: -2.4, minZ: -76, maxZ: -55, surface: 'salt', style: 'pier' },
     // Salt-glass curtain bridge (dash through curtain with Surge!)
     { id: 'z2_curtain_bridge', zone: 2, minX: -5.5, maxX: 5.5, minY: 0.0, maxY: 2.4, minZ: -92, maxZ: -75.5, surface: 'glass', style: 'aqueduct' },
+    // GW-QA-R4-01: intermediate terrace (top y=2.0) bridging z2_entry_forward_span (y=1.6) up onto
+    // z2_curtain_bridge (y=2.4) — each 0.4 m step is within the 0.55 m ledge-mantle limit.
+    { id: 'z2_entry_step_terrace', zone: 2, minX: -7.2, maxX: -0.8, minY: -1.0, maxY: 2.0, minZ: -84.0, maxZ: -80.0, surface: 'copper', style: 'step' },
     // East elevated prism catwalk (Oren's Brass Tally)
     { id: 'z2_east_catwalk', zone: 2, minX: 4.0, maxX: 10.5, minY: 2.0, maxY: 4.2, minZ: -102, maxZ: -86, surface: 'copper', style: 'aqueduct' },
     // Mid aqueduct combat arena (Barnacle-Hulk + Kite-Drones)

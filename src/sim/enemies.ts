@@ -64,6 +64,9 @@ export function stepEnemies(state: SimState, dt: number, events: SimEvent[]): vo
           e.aiTimer = Math.max(TUNING.TELEGRAPH_MIN, e.attackKind === 'sweep' ? 0.62 : 0.72);
           e.attackHitDone = false;
         }
+        if (e.aiState === 'windup' && (e.telegraph === 'gold' || e.telegraph === 'red')) {
+          events.push({ type: 'telegraph', color: e.telegraph, source: 'enemy', x: e.x, y: e.y + 1.2, z: e.z });
+        }
       } else if (e.kind === 'kite_drone') {
         e.y = e.homeY + Math.sin(state.time * 3.0 + e.homeX) * 0.4;
         if (distXZ > 8.5) {
@@ -80,6 +83,9 @@ export function stepEnemies(state: SimState, dt: number, events: SimEvent[]): vo
           e.diveTargetY = p.y + 1.1;
           e.diveTargetZ = p.z;
         }
+        if (e.aiState === 'windup' && (e.telegraph === 'gold' || e.telegraph === 'red')) {
+          events.push({ type: 'telegraph', color: e.telegraph, source: 'enemy', x: e.x, y: e.y + 1.2, z: e.z });
+        }
       } else if (e.kind === 'prism_sentinel') {
         if (e.aiTimer <= 0) {
           e.aiState = 'windup';
@@ -87,6 +93,9 @@ export function stepEnemies(state: SimState, dt: number, events: SimEvent[]): vo
           e.telegraph = e.attackKind === 'bolt' ? 'gold' : 'red';
           e.aiTimer = e.attackKind === 'bolt' ? 0.58 : 0.78;
           e.attackHitDone = false;
+        }
+        if (e.aiState === 'windup' && (e.telegraph === 'gold' || e.telegraph === 'red')) {
+          events.push({ type: 'telegraph', color: e.telegraph, source: 'enemy', x: e.x, y: e.y + 1.2, z: e.z });
         }
       }
     } else if (e.aiState === 'windup') {

@@ -43,6 +43,8 @@ void renderer.initAssets(sim.state).then(() => {
 const hud = new HudController(hudRoot, input, {
   onStartNewRun: () => {
     audio.unlock();
+    audio.resetRunAudio();
+    audio.beginRunPreload();
     sim = new GameSim();
     isTitleMode = false;
     hud.setTitleMode(false, true);
@@ -53,6 +55,8 @@ const hud = new HudController(hudRoot, input, {
   },
   onContinueRun: () => {
     audio.unlock();
+    audio.resetRunAudio();
+    audio.beginRunPreload();
     sim = new GameSim(loadSave());
     isTitleMode = false;
     hud.setTitleMode(false, true);
@@ -63,10 +67,11 @@ const hud = new HudController(hudRoot, input, {
   },
   onReturnToTitle: () => {
     writeSave(sim.toSaveSnapshot());
+    audio.resetRunAudio();
     isTitleMode = true;
     hud.setTitleMode(true, Boolean(loadSave()));
   },
-  onVolumesChange: (m, mu, s) => audio.setVolumes(m, mu, s),
+  onVolumesChange: (m, mu, s, muted) => audio.setVolumes(m, mu, s, muted),
   onSensitivityChange: (sens) => {
     input.cameraSensitivity = sens;
   },
@@ -107,12 +112,16 @@ interface GlasswakeTestHook {
   triggerVfxDemo: () => void;
   openTamsinDialogue: () => void;
   openOptions: () => void;
+  getAudioDebug: () => ReturnType<typeof audio.getMusicDebug>;
+  unlockAudio: () => void;
 }
 
 (window as unknown as { __glasswakeTest: GlasswakeTestHook }).__glasswakeTest = {
   getState: () => sim.state,
   getRenderStats: () => renderer.getStats(),
   startNewRun: () => {
+    audio.resetRunAudio();
+    audio.beginRunPreload();
     sim = new GameSim();
     void renderer.preloadZone2And3();
     isTitleMode = false;
@@ -156,6 +165,8 @@ interface GlasswakeTestHook {
     }
   },
   openOptions: () => hud.openOptions(),
+  getAudioDebug: () => audio.getMusicDebug(),
+  unlockAudio: () => audio.unlock(),
 };
 
 let lastTime = performance.now();
@@ -182,6 +193,7 @@ function frame(now: number): void {
       audio.handleEvents(events);
       for (const ev of events) {
         if (ev.type === 'zone_entered') {
+          audio.onZoneEntered(ev.zone);
           hud.showZoneCard(ev.title, ev.subtitle);
         } else if (ev.type === 'beacon_lit' || ev.type === 'item_collected' || ev.type === 'boss_defeated' || ev.type === 'curtain_pierce') {
           writeSave(sim.toSaveSnapshot());
